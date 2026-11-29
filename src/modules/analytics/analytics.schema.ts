@@ -90,10 +90,93 @@ export const profileVisitSchema = z.object({
 
 export const analyticsPeriodQuerySchema = z.object({
   period: analyticsPeriodSchema,
+  from: z.string().trim().optional(),
+  to: z.string().trim().optional(),
+});
+
+export const analyticsOverviewQuerySchema = z.object({
+  period: analyticsPeriodSchema,
+  from: z.string().trim().optional(),
+  to: z.string().trim().optional(),
+  compare: z
+    .union([z.boolean(), z.string()])
+    .optional()
+    .transform((v) => v === true || v === 'true' || v === '1'),
+});
+
+export const analyticsExportCsvQuerySchema = z.object({
+  period: analyticsPeriodSchema,
+  from: z.string().trim().optional(),
+  to: z.string().trim().optional(),
+  types: z.string().trim().optional(),
+});
+
+export const analyticsExportPdfQuerySchema = z.object({
+  period: analyticsPeriodSchema,
+  from: z.string().trim().optional(),
+  to: z.string().trim().optional(),
+});
+
+export const verifyPrintTokenQuerySchema = z.object({
+  token: z.string().trim().min(10),
+});
+
+export const reportScheduleDayOfWeekSchema = z.enum(['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun']);
+
+function isValidTimeZone(tz: string): boolean {
+  try {
+    Intl.DateTimeFormat('en-US', { timeZone: tz });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export const createReportScheduleSchema = z
+  .object({
+    scheduleType: z.enum(['weekly', 'monthly']),
+    dayOfWeek: reportScheduleDayOfWeekSchema.optional(),
+    dayOfMonth: z.coerce.number().int().min(1).max(28).optional(),
+    timeOfDay: z.string().regex(/^([01]\d|2[0-3]):00$/, 'timeOfDay must be HH:00 (24h format)'),
+    timezone: z.string().trim().min(1).max(80).refine(isValidTimeZone, 'Invalid IANA timezone'),
+    email: z.string().trim().email(),
+    active: z.boolean().optional().default(true),
+  })
+  .superRefine((data, ctx) => {
+    if (data.scheduleType === 'weekly' && !data.dayOfWeek) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['dayOfWeek'],
+        message: 'dayOfWeek is required for weekly schedules',
+      });
+    }
+    if (data.scheduleType === 'monthly' && !data.dayOfMonth) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['dayOfMonth'],
+        message: 'dayOfMonth (1-28) is required for monthly schedules',
+      });
+    }
+  });
+
+export const updateReportScheduleSchema = z.object({
+  scheduleType: z.enum(['weekly', 'monthly']).optional(),
+  dayOfWeek: reportScheduleDayOfWeekSchema.optional(),
+  dayOfMonth: z.coerce.number().int().min(1).max(28).optional(),
+  timeOfDay: z.string().regex(/^([01]\d|2[0-3]):00$/).optional(),
+  timezone: z.string().trim().min(1).max(80).refine(isValidTimeZone, 'Invalid IANA timezone').optional(),
+  email: z.string().trim().email().optional(),
+  active: z.boolean().optional(),
+});
+
+export const reportScheduleIdParamSchema = z.object({
+  id: z.string().regex(/^[0-9a-fA-F]{24}$/, 'Invalid schedule ID'),
 });
 
 export const analyticsListQuerySchema = z.object({
   period: analyticsPeriodSchema,
+  from: z.string().trim().optional(),
+  to: z.string().trim().optional(),
   limit: z.coerce.number().int().min(1).max(50).default(20),
   before: z.string().datetime().optional(),
 });

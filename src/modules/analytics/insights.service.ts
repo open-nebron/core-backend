@@ -25,6 +25,7 @@ import {
   itemCompositeKey,
   toUtcDateKey,
   type AnalyticsPeriod,
+  type AnalyticsRangeSpec,
   type ContentTargetRef,
 } from './analytics.helpers.js';
 
@@ -227,6 +228,17 @@ export class AnalyticsInsightsService {
 
   private db(dbOverride?: Db): Db {
     return dbOverride ?? this.customDb ?? getDb();
+  }
+
+  private async resolveRange(creatorId: string, periodOrSpec: AnalyticsRangeSpec = '30d') {
+    if (
+      typeof periodOrSpec === 'object' &&
+      (periodOrSpec.from !== undefined || periodOrSpec.to !== undefined)
+    ) {
+      const profile = await getProfilesCollection(this.db()).findOne({ userId: creatorId });
+      return getPeriodRange({ ...periodOrSpec, minFromDate: profile?.createdAt });
+    }
+    return getPeriodRange(periodOrSpec);
   }
 
   private parseObjectId(id: string, code: string, label: string): ObjectId {
@@ -725,10 +737,10 @@ export class AnalyticsInsightsService {
    */
   async getHashtagAnalytics(
     creatorId: string,
-    period: AnalyticsPeriod = '30d',
+    periodOrSpec: AnalyticsRangeSpec = '30d',
     limit: number = 20
   ): Promise<{ hashtags: HashtagPerformanceItem[] }> {
-    const range = getPeriodRange(period);
+    const range = await this.resolveRange(creatorId, periodOrSpec);
     const database = this.db();
 
     const posts = await getPostsCollection(database)
@@ -1011,9 +1023,9 @@ export class AnalyticsInsightsService {
   async getBestTime(
     creatorId: string,
     contentType?: AnalyticsContentType,
-    period: AnalyticsPeriod = '30d'
+    periodOrSpec: AnalyticsRangeSpec = '30d'
   ): Promise<BestTimeResponse> {
-    const range = getPeriodRange(period);
+    const range = await this.resolveRange(creatorId, periodOrSpec);
     const database = this.db();
 
     const [posts, reels, stories] = await Promise.all([
@@ -1183,9 +1195,9 @@ export class AnalyticsInsightsService {
    */
   async getAudienceActivity(
     creatorId: string,
-    period: AnalyticsPeriod = '30d'
+    periodOrSpec: AnalyticsRangeSpec = '30d'
   ): Promise<AudienceActivityResponse> {
-    const range = getPeriodRange(period);
+    const range = await this.resolveRange(creatorId, periodOrSpec);
     const database = this.db();
 
     const [followers, blockedIds] = await Promise.all([
@@ -1264,9 +1276,9 @@ export class AnalyticsInsightsService {
    */
   async getAudienceGrowth(
     creatorId: string,
-    period: AnalyticsPeriod = '30d'
+    periodOrSpec: AnalyticsRangeSpec = '30d'
   ): Promise<AudienceGrowthResponse> {
-    const range = getPeriodRange(period);
+    const range = await this.resolveRange(creatorId, periodOrSpec);
     const database = this.db();
 
     const [profile, activeFollows, followSources, unfollows, creatorDailyDocs] = await Promise.all([
@@ -1421,9 +1433,9 @@ export class AnalyticsInsightsService {
    */
   async getAudienceSources(
     creatorId: string,
-    period: AnalyticsPeriod = '30d'
+    periodOrSpec: AnalyticsRangeSpec = '30d'
   ): Promise<AudienceSourcesResponse> {
-    const range = getPeriodRange(period);
+    const range = await this.resolveRange(creatorId, periodOrSpec);
     const database = this.db();
 
     const docs = await getFollowSourcesCollection(database)

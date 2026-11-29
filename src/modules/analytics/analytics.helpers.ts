@@ -11,8 +11,30 @@ import {
   type AnalyticsContentType,
   type StoryViewerEntry,
 } from '../../db/mongo.js';
+import { BadRequestError } from '../../utils/errors.js';
 
 export type AnalyticsPeriod = '7d' | '30d' | '90d';
+
+export interface AnalyticsRangeInput {
+  period?: AnalyticsPeriod;
+  from?: string;
+  to?: string;
+  minFromDate?: Date | string | null;
+}
+
+export type AnalyticsRangeSpec = AnalyticsPeriod | AnalyticsRangeInput;
+
+export interface AnalyticsPeriodRangeResult {
+  period: AnalyticsPeriod;
+  from?: string;
+  to?: string;
+  isCustom: boolean;
+  days: number;
+  start: Date;
+  end: Date;
+  dateKeys: string[];
+  todayKey: string;
+}
 
 export interface ContentTargetRef {
   contentType: AnalyticsContentType;
@@ -83,15 +105,88 @@ export function getUtcDayBounds(dateInput: Date | string): { dateKey: string; st
   return { dateKey, start, end };
 }
 
+const DATE_KEY_REGEX = /^\d{4}-\d{2}-\d{2}$/;
+
+function parseStrictUtcDate(dateStr: string, label: string): Date {
+  if (!DATE_KEY_REGEX.test(dateStr)) {
+    throw new BadRequestError(`Invalid ${label} format; expected YYYY-MM-DD`, 'invalid_date_range');
+  }
+  const d = new Date(`${dateStr}T00:00:00.000Z`);
+  if (Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== dateStr) {
+    throw new BadRequestError(`Invalid ${label} calendar date`, 'invalid_date_range');
+  }
+  return d;
+}
+
 /**
- * Computes UTC date bounds and ascending 'YYYY-MM-DD' keys covering the requested analytics period.
+ * Computes UTC date bounds and ascending 'YYYY-MM-DD' keys covering either a preset period
+ * (`7d` | `30d` | `90d`) or a validated inclusive custom `from`..`to` range (max 365 days).
  */
 export function getPeriodRange(
-  period: AnalyticsPeriod,
+  spec: AnalyticsRangeSpec = '30d',
   now: Date = new Date()
-): { days: number; start: Date; end: Date; dateKeys: string[]; todayKey: string } {
-  const days = period === '7d' ? 7 : period === '90d' ? 90 : 30;
+): AnalyticsPeriodRangeResult {
   const todayKey = toUtcDateKey(now);
+  const resolved: AnalyticsRangeInput =
+    typeof spec === 'string' ? { period: spec } : (spec ?? { period: '30d' });
+
+  if (resolved.from !== undefined || resolved.to !== undefined) {
+    if (!resolved.from || !resolved.to) {
+      throw new BadRequestError(
+        'Both from and to dates (YYYY-MM-DD) are required when specifying a custom range',
+        'invalid_date_range'
+      );
+    }
+    const fromDate = parseStrictUtcDate(resolved.from, 'from');
+    const toDate = parseStrictUtcDate(resolved.to, 'to');
+    if (fromDate.getTime() > toDate.getTime()) {
+      throw new BadRequestError('from date must be before or equal to to date', 'invalid_date_range');
+    }
+
+    const days = Math.floor((toDate.getTime() - fromDate.getTime()) / 86_400_000) + 1;
+    if (days > 365) {
+      throw new BadRequestError('Custom date range cannot exceed 365 days', 'invalid_date_range');
+    }
+
+    if (resolved.minFromDate) {
+      const created =
+        resolved.minFromDate instanceof Date
+          ? resolved.minFromDate
+          : new Date(resolved.minFromDate);
+      if (!Number.isNaN(created.getTime())) {
+        const createdDayStart = new Date(`${toUtcDateKey(created)}T00:00:00.000Z`);
+        const minAllowedMs = createdDayStart.getTime() - 86_400_000;
+        if (fromDate.getTime() < minAllowedMs) {
+          throw new BadRequestError(
+            'from date cannot precede account creation by more than 1 day',
+            'invalid_date_range'
+          );
+        }
+      }
+    }
+
+    const dateKeys: string[] = [];
+    for (let i = 0; i < days; i++) {
+      dateKeys.push(toUtcDateKey(new Date(fromDate.getTime() + i * 86_400_000)));
+    }
+    const end = new Date(toDate.getTime() + 86_400_000);
+    const derivedPeriod: AnalyticsPeriod = days <= 7 ? '7d' : days >= 60 ? '90d' : '30d';
+
+    return {
+      period: derivedPeriod,
+      from: resolved.from,
+      to: resolved.to,
+      isCustom: true,
+      days,
+      start: fromDate,
+      end,
+      dateKeys,
+      todayKey,
+    };
+  }
+
+  const period: AnalyticsPeriod = resolved.period ?? '30d';
+  const days = period === '7d' ? 7 : period === '90d' ? 90 : 30;
   const todayStart = new Date(`${todayKey}T00:00:00.000Z`);
   const start = new Date(todayStart.getTime() - (days - 1) * 86_400_000);
 
@@ -100,7 +195,50 @@ export function getPeriodRange(
     dateKeys.push(toUtcDateKey(new Date(start.getTime() + i * 86_400_000)));
   }
 
-  return { days, start, end: now, dateKeys, todayKey };
+  return {
+    period,
+    isCustom: false,
+    days,
+    start,
+    end: now,
+    dateKeys,
+    todayKey,
+  };
+}
+
+/**
+ * Shifts a resolved date range immediately backward by its exact duration in days for comparisons.
+ */
+export function getPreviousComparisonRange(
+  range: AnalyticsPeriodRangeResult
+): AnalyticsPeriodRangeResult {
+  const prevStart = new Date(range.start.getTime() - range.days * 86_400_000);
+  const prevEnd = new Date(range.start.getTime());
+  const dateKeys: string[] = [];
+  for (let i = 0; i < range.days; i++) {
+    dateKeys.push(toUtcDateKey(new Date(prevStart.getTime() + i * 86_400_000)));
+  }
+  return {
+    period: range.period,
+    from: dateKeys[0],
+    to: dateKeys[dateKeys.length - 1],
+    isCustom: range.isCustom,
+    days: range.days,
+    start: prevStart,
+    end: prevEnd,
+    dateKeys,
+    todayKey: range.todayKey,
+  };
+}
+
+/**
+ * Computes percentage delta rounded to 1 decimal place (`100` when previous=0 and current>0).
+ */
+export function pctDelta(current: number, previous: number): number {
+  if (previous <= 0) {
+    return current > 0 ? 100 : 0;
+  }
+  return Number((((current - previous) / previous) * 100).toFixed(1));
 }
 
 export function itemCompositeKey(contentType: AnalyticsContentType, contentId: string): string {

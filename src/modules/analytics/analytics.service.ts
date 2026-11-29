@@ -3,6 +3,8 @@ import { ObjectId, type Db } from 'mongodb';
 import type { Redis } from 'ioredis';
 import {
   getAnalyticsDailyCollection,
+  getCommentReactionsCollection,
+  getCommentsCollection,
   getContentViewsCollection,
   getCreatorDailyStatsCollection,
   getDb,
@@ -22,6 +24,7 @@ import {
 import { computePublicUrl, resolveMediaUrl } from '../../lib/r2.js';
 import { getRedisClient } from '../../db/redis.js';
 import { defaultEngagementDepthService } from './engagement-depth.js';
+import { defaultAnalyticsInsightsService } from './insights.service.js';
 import { REEL_VIEWS_BUFFER_KEY } from '../../jobs/reel-jobs.js';
 import { BlockedError, ForbiddenError, NotFoundError } from '../../utils/errors.js';
 import { isBlockedPair } from '../social/block-filter.js';
@@ -30,12 +33,22 @@ import {
   createEmptyDayMetrics,
   dayCompositeKey,
   getPeriodRange,
+  getPreviousComparisonRange,
   itemCompositeKey,
+  pctDelta,
   toUtcDateKey,
   type AnalyticsPeriod,
+  type AnalyticsPeriodRangeResult,
+  type AnalyticsRangeSpec,
   type ContentTargetRef,
   type DayContentMetrics,
 } from './analytics.helpers.js';
+import { CREATOR_CSV_HEADERS, toCsvString, type CsvCell } from './export-csv.js';
+import {
+  generateCreatorReportPdfBuffer,
+  issueAnalyticsPrintToken,
+  verifyAnalyticsPrintToken,
+} from './export-pdf.js';
 
 const IMPRESSION_DEDUP_TTL = 24 * 60 * 60; // 24h
 const PROFILE_VISIT_DEDUP_TTL = 6 * 60 * 60; // 6h
@@ -70,8 +83,25 @@ export interface OverviewDailyActivityPoint {
   engagement: number;
 }
 
+export interface OverviewDeltas {
+  followersGained: number;
+  profileVisits: number;
+  posts: number;
+  reels: number;
+  stories: number;
+  likes: number;
+  comments: number;
+  shares: number;
+  saves: number;
+  views: number;
+  impressions: number;
+  reach: number;
+}
+
 export interface OverviewMetricsResponse {
   period: AnalyticsPeriod;
+  from?: string;
+  to?: string;
   followers: { total: number; gained: number };
   profileVisits: number;
   content: { posts: number; reels: number; stories: number };
@@ -94,6 +124,8 @@ export interface OverviewMetricsResponse {
   activityHeatmap: number[][];
   bestPerformingDay: string | null;
   bestTimeToPost: number[];
+  comparison?: Omit<OverviewMetricsResponse, 'comparison' | 'deltas'>;
+  deltas?: OverviewDeltas;
 }
 
 export interface PostAnalyticsRow {
@@ -474,11 +506,25 @@ export class AnalyticsService {
     return m;
   }
 
+  private async resolveCreatorRange(
+    creatorId: string,
+    spec: AnalyticsRangeSpec | AnalyticsPeriodRangeResult
+  ): Promise<AnalyticsPeriodRangeResult> {
+    if (typeof spec === 'object' && 'start' in spec && 'dateKeys' in spec) {
+      return spec;
+    }
+    if (typeof spec === 'object' && (spec.from !== undefined || spec.to !== undefined)) {
+      const profile = await getProfilesCollection(this.db()).findOne({ userId: creatorId });
+      return getPeriodRange({ ...spec, minFromDate: profile?.createdAt });
+    }
+    return getPeriodRange(spec);
+  }
+
   private async loadCreatorContentAndMetrics(
     creatorId: string,
-    period: AnalyticsPeriod
+    spec: AnalyticsRangeSpec | AnalyticsPeriodRangeResult
   ) {
-    const range = getPeriodRange(period);
+    const range = await this.resolveCreatorRange(creatorId, spec);
     const database = this.db();
 
     const [posts, reels, stories, dailyDocs, creatorStatsDocs] = await Promise.all([
@@ -685,9 +731,12 @@ export class AnalyticsService {
     return { totals, profileVisits, newFollowers, series, dayEngagementScores };
   }
 
-  async getOverview(creatorId: string, period: AnalyticsPeriod): Promise<OverviewMetricsResponse> {
-    const data = await this.loadCreatorContentAndMetrics(creatorId, period);
-    const { range, targets, posts, reels, stories, reelDocMap, postDocMap, storyDocMap, dailyMap, creatorDailyMap, byItemDay } = data;
+  private async computeOverviewSnapshot(
+    creatorId: string,
+    range: AnalyticsPeriodRangeResult
+  ): Promise<Omit<OverviewMetricsResponse, 'comparison' | 'deltas'>> {
+    const data = await this.loadCreatorContentAndMetrics(creatorId, range);
+    const { targets, posts, reels, stories, reelDocMap, postDocMap, storyDocMap, dailyMap, creatorDailyMap, byItemDay } = data;
     const database = this.db();
     const targetIds = targets.map((t) => t.contentId);
     const bufferedReelViews = await this.getBufferedReelViews(reels.map((r) => r._id.toString()));
@@ -967,7 +1016,9 @@ export class AnalyticsService {
     }
 
     return {
-      period,
+      period: range.period,
+      ...(range.from ? { from: range.from } : {}),
+      ...(range.to ? { to: range.to } : {}),
       followers: {
         total: profile?.followerCount ?? 0,
         gained: followersGained,
@@ -1000,6 +1051,41 @@ export class AnalyticsService {
     };
   }
 
+  async getOverview(
+    creatorId: string,
+    periodOrSpec: AnalyticsRangeSpec,
+    options: { compare?: boolean } = {}
+  ): Promise<OverviewMetricsResponse> {
+    const range = await this.resolveCreatorRange(creatorId, periodOrSpec);
+    const current = await this.computeOverviewSnapshot(creatorId, range);
+    if (!options.compare) {
+      return current;
+    }
+
+    const prevRange = getPreviousComparisonRange(range);
+    const comparison = await this.computeOverviewSnapshot(creatorId, prevRange);
+    const deltas: OverviewDeltas = {
+      followersGained: pctDelta(current.followers.gained, comparison.followers.gained),
+      profileVisits: pctDelta(current.profileVisits, comparison.profileVisits),
+      posts: pctDelta(current.content.posts, comparison.content.posts),
+      reels: pctDelta(current.content.reels, comparison.content.reels),
+      stories: pctDelta(current.content.stories, comparison.content.stories),
+      likes: pctDelta(current.engagement.likes, comparison.engagement.likes),
+      comments: pctDelta(current.engagement.comments, comparison.engagement.comments),
+      shares: pctDelta(current.engagement.shares, comparison.engagement.shares),
+      saves: pctDelta(current.engagement.saves, comparison.engagement.saves),
+      views: pctDelta(current.engagement.views, comparison.engagement.views),
+      impressions: pctDelta(current.engagement.impressions, comparison.engagement.impressions),
+      reach: pctDelta(current.engagement.reach, comparison.engagement.reach),
+    };
+
+    return {
+      ...current,
+      comparison,
+      deltas,
+    };
+  }
+
   private async getUnrolledCreatorTotals(
     creatorId: string,
     start: Date,
@@ -1026,11 +1112,11 @@ export class AnalyticsService {
 
   async getPostsAnalytics(
     creatorId: string,
-    period: AnalyticsPeriod,
+    periodOrSpec: AnalyticsRangeSpec,
     limit: number = 20,
     before?: string
   ): Promise<PostAnalyticsRow[]> {
-    const data = await this.loadCreatorContentAndMetrics(creatorId, period);
+    const data = await this.loadCreatorContentAndMetrics(creatorId, periodOrSpec);
     const { range, posts, dailyMap, byItemDay } = data;
     const beforeDate = before ? new Date(before) : undefined;
 
@@ -1091,11 +1177,11 @@ export class AnalyticsService {
 
   async getReelsAnalytics(
     creatorId: string,
-    period: AnalyticsPeriod,
+    periodOrSpec: AnalyticsRangeSpec,
     limit: number = 20,
     before?: string
   ): Promise<ReelAnalyticsRow[]> {
-    const data = await this.loadCreatorContentAndMetrics(creatorId, period);
+    const data = await this.loadCreatorContentAndMetrics(creatorId, periodOrSpec);
     const { range, reels, dailyMap, byItemDay } = data;
     const beforeDate = before ? new Date(before) : undefined;
 
@@ -1161,11 +1247,11 @@ export class AnalyticsService {
 
   async getStoriesAnalytics(
     creatorId: string,
-    period: AnalyticsPeriod,
+    periodOrSpec: AnalyticsRangeSpec,
     limit: number = 20,
     before?: string
   ): Promise<StoryAnalyticsRow[]> {
-    const data = await this.loadCreatorContentAndMetrics(creatorId, period);
+    const data = await this.loadCreatorContentAndMetrics(creatorId, periodOrSpec);
     const { range, targets, storyDocMap, dailyMap, byItemDay } = data;
     const beforeDate = before ? new Date(before) : undefined;
 
@@ -1219,7 +1305,7 @@ export class AnalyticsService {
     creatorId: string,
     contentType: AnalyticsContentType,
     contentId: string,
-    period: AnalyticsPeriod
+    periodOrSpec: AnalyticsRangeSpec
   ): Promise<ContentDeepDiveResponse> {
     const oid = this.parseObjectId(contentId, `${contentType}_not_found`, contentType);
     const database = this.db();
@@ -1323,7 +1409,7 @@ export class AnalyticsService {
       throw new NotFoundError(`${label} not found`, `${contentType}_not_found`);
     }
 
-    const range = getPeriodRange(period);
+    const range = await this.resolveCreatorRange(creatorId, periodOrSpec);
     const [dailyDocs, rawRes, impressionSourcesDocs, rawViewsDocs, creatorTotals] = await Promise.all([
       getAnalyticsDailyCollection(database)
         .find({ contentType, contentId, date: { $in: range.dateKeys } })
@@ -1450,7 +1536,7 @@ export class AnalyticsService {
       thumbnailUrl,
       mediaType,
       createdAt: targetRef.createdAt.toISOString(),
-      period,
+      period: range.period,
       profileVisits: merged.profileVisits > 0 ? merged.profileVisits : creatorTotals.totalVisits,
       newFollowers:
         merged.newFollowers > 0
@@ -1469,9 +1555,9 @@ export class AnalyticsService {
 
   async getAudienceAnalytics(
     creatorId: string,
-    period: AnalyticsPeriod
+    periodOrSpec: AnalyticsRangeSpec
   ): Promise<AudienceAnalyticsResponse> {
-    const range = getPeriodRange(period);
+    const range = await this.resolveCreatorRange(creatorId, periodOrSpec);
     const database = this.db();
 
     const [followsInPeriod, allFollowers, creatorDailyDocs, followSourceDocs] = await Promise.all([
@@ -1543,6 +1629,267 @@ export class AnalyticsService {
       activeHours,
       followSources,
       activityHeatmap,
+    };
+  }
+
+  /**
+   * Exports owned creator analytics as RFC-4180 CSV (one row per content per active day).
+   * Non-applicable cells (e.g., watch time for posts) are left blank.
+   */
+  async exportCreatorCsv(
+    creatorId: string,
+    options: {
+      period?: AnalyticsPeriod;
+      from?: string;
+      to?: string;
+      types?: Array<AnalyticsContentType>;
+    } = {}
+  ): Promise<{ csv: string; filename: string }> {
+    const data = await this.loadCreatorContentAndMetrics(creatorId, {
+      period: options.period ?? '30d',
+      from: options.from,
+      to: options.to,
+    });
+    const { range, targets, dailyMap, creatorDailyMap, byItemDay } = data;
+    const database = this.db();
+    const allowedTypes = new Set<AnalyticsContentType>(
+      options.types && options.types.length > 0 ? options.types : ['post', 'reel', 'story']
+    );
+    const filteredTargets = targets.filter((t) => allowedTypes.has(t.contentType));
+
+    // Fetch comment reaction counts grouped by contentId + UTC date
+    const reactionCountByItemDay = new Map<string, number>();
+    const postOrReelTargets = filteredTargets.filter(
+      (t) => (t.contentType === 'post' || t.contentType === 'reel') && ObjectId.isValid(t.contentId)
+    );
+    if (postOrReelTargets.length > 0) {
+      const targetOids = postOrReelTargets.map((t) => new ObjectId(t.contentId));
+      const comments = await getCommentsCollection(database)
+        .find(
+          { $or: [{ postId: { $in: targetOids } }, { reelId: { $in: targetOids } }], deleted: false },
+          { projection: { _id: 1, postId: 1, reelId: 1, targetType: 1 } }
+        )
+        .toArray();
+      if (comments.length > 0) {
+        const commentTargetMap = new Map<string, { type: AnalyticsContentType; cid: string }>();
+        for (const c of comments) {
+          const isReel = c.targetType === 'reel' || (Boolean(c.reelId) && !c.postId);
+          const cid = (isReel ? c.reelId : c.postId)?.toString();
+          if (cid) commentTargetMap.set(c._id.toString(), { type: isReel ? 'reel' : 'post', cid });
+        }
+        const reactionDocs = await getCommentReactionsCollection(database)
+          .find({
+            commentId: { $in: comments.map((c) => c._id) },
+            createdAt: { $gte: range.start, $lt: range.end },
+          })
+          .toArray();
+        for (const r of reactionDocs) {
+          const target = commentTargetMap.get(r.commentId.toString());
+          if (!target) continue;
+          const dk = toUtcDateKey(r.createdAt instanceof Date ? r.createdAt : new Date(r.createdAt));
+          const rk = dayCompositeKey(target.type, target.cid, dk);
+          reactionCountByItemDay.set(rk, (reactionCountByItemDay.get(rk) ?? 0) + 1);
+        }
+      }
+    }
+
+    const [rawVisitsDocs, rawFollowsDocs] = await Promise.all([
+      getProfileVisitsCollection(database)
+        .find({ visitedUserId: creatorId, at: { $gte: range.start, $lt: range.end } }, { projection: { at: 1 } })
+        .toArray(),
+      getFollowsCollection(database)
+        .find({ followingId: creatorId, createdAt: { $gte: range.start, $lt: range.end } }, { projection: { createdAt: 1 } })
+        .toArray(),
+    ]);
+
+    const creatorVisitsByDay = new Map<string, number>();
+    for (const v of rawVisitsDocs) {
+      const dk = toUtcDateKey(v.at);
+      creatorVisitsByDay.set(dk, (creatorVisitsByDay.get(dk) ?? 0) + 1);
+    }
+    const creatorFollowsByDay = new Map<string, number>();
+    for (const f of rawFollowsDocs) {
+      const dk = toUtcDateKey(f.createdAt);
+      creatorFollowsByDay.set(dk, (creatorFollowsByDay.get(dk) ?? 0) + 1);
+    }
+
+    const rows: CsvCell[][] = [];
+    for (const target of filteredTargets) {
+      const createdDateKey = toUtcDateKey(target.createdAt);
+      for (const dateKey of [...range.dateKeys].reverse()) {
+        const dk = dayCompositeKey(target.contentType, target.contentId, dateKey);
+        const rolled = dailyMap.get(dk);
+        const live = byItemDay.get(dk);
+        const reactions = reactionCountByItemDay.get(dk) ?? 0;
+
+        if (!rolled && !live && reactions === 0 && createdDateKey !== dateKey) {
+          continue;
+        }
+
+        const impressions = Math.max(rolled?.impressions ?? 0, live?.impressions ?? 0);
+        const reach = Math.max(rolled?.reach ?? 0, live?.reach ?? 0);
+        const views = Math.max(rolled?.views ?? 0, live?.views ?? 0);
+        const uniqueViews = Math.max(rolled?.uniqueViews ?? 0, live?.uniqueViews ?? 0);
+        const watchSeconds = Math.max(rolled?.watchSeconds ?? 0, live?.watchSeconds ?? 0);
+        const completions = Math.max(rolled?.completions ?? 0, live?.completions ?? 0);
+        const likes = Math.max(rolled?.likes ?? 0, live?.likes ?? 0);
+        const comments = Math.max(rolled?.comments ?? 0, live?.comments ?? 0);
+        const replies = Math.max(rolled?.replies ?? 0, live?.replies ?? 0);
+        const saves = Math.max(rolled?.saves ?? 0, live?.saves ?? 0);
+        const shares = Math.max(rolled?.shares ?? 0, live?.shares ?? 0);
+
+        const cs = creatorDailyMap.get(dateKey);
+        const profileVisits = Math.max(
+          rolled?.profileVisits ?? 0,
+          cs?.profileVisits ?? 0,
+          creatorVisitsByDay.get(dateKey) ?? 0
+        );
+        const newFollows = Math.max(
+          rolled?.newFollowers ?? 0,
+          cs?.followersGained ?? 0,
+          creatorFollowsByDay.get(dateKey) ?? 0
+        );
+
+        const isPost = target.contentType === 'post';
+        const isReel = target.contentType === 'reel';
+        const isStory = target.contentType === 'story';
+
+        const totalEng = likes + comments + replies + reactions + saves + shares;
+        const denom = isPost ? impressions : Math.max(impressions, views);
+        const engRate = denom > 0 ? Number((totalEng / denom).toFixed(4)) : 0;
+        const avgWatch = views > 0 ? Number((watchSeconds / views).toFixed(2)) : 0;
+        const compRate = views > 0 ? Number((completions / views).toFixed(4)) : 0;
+
+        rows.push([
+          dateKey,
+          target.contentType,
+          target.contentId,
+          target.preview || `${target.contentType} ${target.contentId.slice(-6)}`,
+          impressions,
+          reach,
+          isPost ? '' : views,
+          isPost ? '' : uniqueViews,
+          isStory ? '' : likes,
+          isStory ? '' : comments,
+          isReel ? '' : replies,
+          isStory ? '' : reactions,
+          isStory ? '' : saves,
+          isStory ? '' : shares,
+          isReel ? '' : profileVisits,
+          newFollows,
+          engRate,
+          isPost ? '' : avgWatch,
+          isPost ? '' : compRate,
+        ]);
+      }
+    }
+
+    const label = range.from && range.to ? `${range.from}_to_${range.to}` : range.period;
+    return {
+      csv: toCsvString(CREATOR_CSV_HEADERS, rows),
+      filename: `nebron-analytics-${label}.csv`,
+    };
+  }
+
+  /**
+   * Generates a 4-page PDF summary buffer for the creator's selected range.
+   */
+  async exportCreatorPdf(
+    creatorId: string,
+    options: { period?: AnalyticsPeriod; from?: string; to?: string } = {}
+  ): Promise<{ pdfBuffer: Buffer; filename: string }> {
+    const spec: AnalyticsRangeSpec = {
+      period: options.period ?? '30d',
+      from: options.from,
+      to: options.to,
+    };
+    const [profile, overview, posts, reels, stories] = await Promise.all([
+      getProfilesCollection(this.db()).findOne({ userId: creatorId }),
+      this.getOverview(creatorId, spec),
+      this.getPostsAnalytics(creatorId, spec, 20),
+      this.getReelsAnalytics(creatorId, spec, 20),
+      this.getStoriesAnalytics(creatorId, spec, 20),
+    ]);
+
+    const rangeLabel =
+      options.from && options.to ? `${options.from} to ${options.to}` : `Last ${overview.period}`;
+    const pdfBuffer = generateCreatorReportPdfBuffer({
+      username: profile?.username ?? creatorId,
+      rangeLabel,
+      overview,
+      posts,
+      reels,
+      stories,
+    });
+
+    const slug = options.from && options.to ? `${options.from}_to_${options.to}` : overview.period;
+    return {
+      pdfBuffer,
+      filename: `nebron-analytics-${slug}.pdf`,
+    };
+  }
+
+  async createPrintToken(
+    userId: string,
+    params: { period?: AnalyticsPeriod; from?: string; to?: string }
+  ) {
+    // Validate custom date range upfront before issuing token
+    await this.resolveCreatorRange(userId, {
+      period: params.period ?? '30d',
+      from: params.from,
+      to: params.to,
+    });
+    const issued = await issueAnalyticsPrintToken(userId, params, this.redis());
+    const qs = new URLSearchParams();
+    qs.set('period', params.period ?? '30d');
+    if (params.from && params.to) {
+      qs.set('from', params.from);
+      qs.set('to', params.to);
+    }
+    qs.set('token', issued.token);
+    return {
+      ...issued,
+      printPath: `/analytics/print?${qs.toString()}`,
+    };
+  }
+
+  async verifyAndLoadPrintReport(token: string) {
+    const payload = await verifyAnalyticsPrintToken(token, {
+      consume: true,
+      redisClient: this.redis(),
+    });
+    const spec: AnalyticsRangeSpec = {
+      period: (payload.period as AnalyticsPeriod) || '30d',
+      from: payload.from,
+      to: payload.to,
+    };
+
+    const [profile, overview, posts, reels, stories, hashtagsRes] = await Promise.all([
+      getProfilesCollection(this.db()).findOne({ userId: payload.userId }),
+      this.getOverview(payload.userId, spec),
+      this.getPostsAnalytics(payload.userId, spec, 20),
+      this.getReelsAnalytics(payload.userId, spec, 20),
+      this.getStoriesAnalytics(payload.userId, spec, 20),
+      defaultAnalyticsInsightsService.getHashtagAnalytics(payload.userId, spec, 10),
+    ]);
+
+    return {
+      valid: true,
+      user: {
+        userId: payload.userId,
+        username: profile?.username ?? payload.userId,
+        name: profile?.name ?? null,
+      },
+      range: {
+        period: overview.period,
+        from: overview.from ?? null,
+        to: overview.to ?? null,
+      },
+      overview,
+      posts,
+      reels,
+      stories,
+      hashtags: hashtagsRes.hashtags,
     };
   }
 }

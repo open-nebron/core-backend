@@ -412,6 +412,24 @@ export interface PlatformDailyStatsDocument {
   updatedAt: Date;
 }
 
+export type ReportScheduleDayOfWeek = 'mon' | 'tue' | 'wed' | 'thu' | 'fri' | 'sat' | 'sun';
+
+export interface ReportScheduleDocument {
+  _id?: any;
+  userId: string;
+  scheduleType: 'weekly' | 'monthly';
+  dayOfWeek?: ReportScheduleDayOfWeek;
+  dayOfMonth?: number; // 1..28
+  timeOfDay: string; // 'HH:00'
+  timezone: string;
+  email: string;
+  active: boolean;
+  lastSentAt: Date | null;
+  lastReportSummary?: string | null;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
 let client: MongoClient | null = null;
 let db: Db | null = null;
 
@@ -791,6 +809,17 @@ export async function initMongoIndexes(database: Db): Promise<void> {
     { date: 1 },
     { unique: true, name: 'idx_platform_daily_stats_date_unique' }
   );
+
+  // V4.5-4 Scheduled analytics email reports
+  const reportSchedules = database.collection<ReportScheduleDocument>('report_schedules');
+  await reportSchedules.createIndex(
+    { active: 1, scheduleType: 1 },
+    { name: 'idx_report_schedules_active_type' }
+  );
+  await reportSchedules.createIndex(
+    { userId: 1, active: 1 },
+    { name: 'idx_report_schedules_user_active' }
+  );
 }
 
 export function getDb(): Db {
@@ -922,6 +951,10 @@ export function getEngagementEventsCollection(dbInstance?: Db): Collection<Engag
 
 export function getPlatformDailyStatsCollection(dbInstance?: Db): Collection<PlatformDailyStatsDocument> {
   return (dbInstance ?? getDb()).collection<PlatformDailyStatsDocument>('platform_daily_stats');
+}
+
+export function getReportSchedulesCollection(dbInstance?: Db): Collection<ReportScheduleDocument> {
+  return (dbInstance ?? getDb()).collection<ReportScheduleDocument>('report_schedules');
 }
 
 export async function runInTransaction<T>(

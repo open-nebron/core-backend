@@ -38,9 +38,17 @@ import {
 } from '../../jobs/platform-rollup.js';
 import {
   getPeriodRange,
+  getPreviousComparisonRange,
+  pctDelta,
   toUtcDateKey,
-  type AnalyticsPeriod,
+  type AnalyticsPeriodRangeResult,
+  type AnalyticsRangeSpec,
 } from '../analytics/analytics.helpers.js';
+import {
+  ADMIN_PLATFORM_CSV_HEADERS,
+  toCsvString,
+  type CsvCell,
+} from '../analytics/export-csv.js';
 
 export interface InternalSpacesStats {
   spaces: number;
@@ -223,12 +231,13 @@ export class AdminAnalyticsService {
     return lastActiveMap;
   }
 
-  async getOverview(period: AnalyticsPeriod = '30d') {
+  private async computeOverviewSnapshot(range: AnalyticsPeriodRangeResult) {
     const database = this.db();
     const now = new Date();
-    const { days, start, end, dateKeys } = getPeriodRange(period, now);
-    const prevEnd = start;
-    const prevStart = new Date(start.getTime() - days * 86_400_000);
+    const { period, from, to, start, end, dateKeys } = range;
+    const prevRange = getPreviousComparisonRange(range);
+    const prevStart = prevRange.start;
+    const prevEnd = prevRange.end;
 
     const d24h = new Date(now.getTime() - 86_400_000);
     const d7d = new Date(now.getTime() - 7 * 86_400_000);
@@ -445,6 +454,8 @@ export class AdminAnalyticsService {
 
     return {
       period,
+      ...(from ? { from } : {}),
+      ...(to ? { to } : {}),
       users: {
         total: totalUsers,
         new: newUsers,
@@ -495,10 +506,50 @@ export class AdminAnalyticsService {
     };
   }
 
-  async getUsersAnalytics(period: AnalyticsPeriod = '30d') {
+  async getOverview(
+    periodOrSpec: AnalyticsRangeSpec = '30d',
+    options: { compare?: boolean } = {}
+  ): Promise<Record<string, any>> {
+    const range = getPeriodRange(periodOrSpec, new Date());
+    const current = await this.computeOverviewSnapshot(range);
+    if (!options.compare) {
+      return current;
+    }
+
+    const comparison = await this.computeOverviewSnapshot(getPreviousComparisonRange(range));
+    const deltas = {
+      usersTotal: pctDelta(current.users.total, comparison.users.total),
+      usersNew: pctDelta(current.users.new, comparison.users.new),
+      active24h: pctDelta(current.users.active24h, comparison.users.active24h),
+      active7d: pctDelta(current.users.active7d, comparison.users.active7d),
+      active30d: pctDelta(current.users.active30d, comparison.users.active30d),
+      postsCreated: pctDelta(current.content.postsCreated, comparison.content.postsCreated),
+      reelsCreated: pctDelta(current.content.reelsCreated, comparison.content.reelsCreated),
+      storiesCreated: pctDelta(current.content.storiesCreated, comparison.content.storiesCreated),
+      totalLikes: pctDelta(current.content.totalLikes, comparison.content.totalLikes),
+      totalComments: pctDelta(current.content.totalComments, comparison.content.totalComments),
+      totalShares: pctDelta(current.content.totalShares, comparison.content.totalShares),
+      totalSaves: pctDelta(current.content.totalSaves, comparison.content.totalSaves),
+      messagesSent: pctDelta(current.chat.messagesSent, comparison.chat.messagesSent),
+      conversationsActive: pctDelta(current.chat.conversationsActive, comparison.chat.conversationsActive),
+      callsMade: pctDelta(current.chat.callsMade, comparison.chat.callsMade),
+      callMinutes: pctDelta(current.chat.callMinutes, comparison.chat.callMinutes),
+      reportsCreated: pctDelta(current.moderation.reportsCreated, comparison.moderation.reportsCreated),
+      reportsResolved: pctDelta(current.moderation.reportsResolved, comparison.moderation.reportsResolved),
+      usersBanned: pctDelta(current.moderation.usersBanned, comparison.moderation.usersBanned),
+    };
+
+    return {
+      ...current,
+      comparison,
+      deltas,
+    };
+  }
+
+  async getUsersAnalytics(periodOrSpec: AnalyticsRangeSpec = '30d') {
     const database = this.db();
     const now = new Date();
-    const { start, end, dateKeys } = getPeriodRange(period, now);
+    const { period, from, to, start, end, dateKeys } = getPeriodRange(periodOrSpec, now);
 
     const d1Start = new Date(now.getTime() - 86_400_000);
     const d7Start = new Date(now.getTime() - 7 * 86_400_000);
@@ -613,9 +664,9 @@ export class AdminAnalyticsService {
     };
   }
 
-  async getContentAnalytics(period: AnalyticsPeriod = '30d') {
+  async getContentAnalytics(periodOrSpec: AnalyticsRangeSpec = '30d') {
     const database = this.db();
-    const { start, end } = getPeriodRange(period, new Date());
+    const { period, start, end } = getPeriodRange(periodOrSpec, new Date());
 
     const [
       postsDocs,
@@ -896,8 +947,8 @@ export class AdminAnalyticsService {
     };
   }
 
-  async getChatAnalytics(period: AnalyticsPeriod = '30d') {
-    const { start, end, dateKeys } = getPeriodRange(period, new Date());
+  async getChatAnalytics(periodOrSpec: AnalyticsRangeSpec = '30d') {
+    const { period, start, end, dateKeys } = getPeriodRange(periodOrSpec, new Date());
     const sinceIso = encodeURIComponent(start.toISOString());
     const untilIso = encodeURIComponent(end.toISOString());
 
@@ -950,9 +1001,9 @@ export class AdminAnalyticsService {
     };
   }
 
-  async getModerationAnalytics(period: AnalyticsPeriod = '30d') {
+  async getModerationAnalytics(periodOrSpec: AnalyticsRangeSpec = '30d') {
     const database = this.db();
-    const { start, end } = getPeriodRange(period, new Date());
+    const { period, start, end } = getPeriodRange(periodOrSpec, new Date());
 
     const [createdReports, resolvedReports, pendingCount, adminActions] = await Promise.all([
       getReportsCollection(database).find({ createdAt: { $gte: start, $lt: end } }).toArray(),
@@ -1062,9 +1113,9 @@ export class AdminAnalyticsService {
     };
   }
 
-  async getFeaturesAnalytics(period: AnalyticsPeriod = '30d') {
+  async getFeaturesAnalytics(periodOrSpec: AnalyticsRangeSpec = '30d') {
     const database = this.db();
-    const { start, end, dateKeys } = getPeriodRange(period, new Date());
+    const { period, start, end, dateKeys } = getPeriodRange(periodOrSpec, new Date());
     const sinceIso = encodeURIComponent(start.toISOString());
     const untilIso = encodeURIComponent(end.toISOString());
 
@@ -1184,10 +1235,10 @@ export class AdminAnalyticsService {
     };
   }
 
-  async getGrowthAnalytics(period: AnalyticsPeriod = '90d') {
+  async getGrowthAnalytics(periodOrSpec: AnalyticsRangeSpec = '90d') {
     const database = this.db();
     const now = new Date();
-    const { days, start, end, dateKeys } = getPeriodRange(period, now);
+    const { period, days, start, end, dateKeys } = getPeriodRange(periodOrSpec, now);
 
     const [profiles, lastActivityMap, shareCount, sharedFollows, totalFollowSources] = await Promise.all([
       getProfilesCollection(database)
@@ -1365,6 +1416,401 @@ export class AdminAnalyticsService {
         timestamp: new Date(nowMs).toISOString(),
       };
     }
+  }
+
+  /**
+   * Exports daily platform metrics as CSV for admin reporting.
+   */
+  async exportPlatformCsv(spec: AnalyticsRangeSpec = '30d'): Promise<{ csv: string; filename: string }> {
+    const database = this.db();
+    const range = getPeriodRange(spec, new Date());
+    const { start, end, dateKeys } = range;
+    const sinceIso = encodeURIComponent(start.toISOString());
+    const untilIso = encodeURIComponent(end.toISOString());
+
+    const [
+      overview,
+      rollupDocs,
+      allProfiles,
+      resolvedReports,
+      pendingReports,
+      banActions,
+      voiceStats,
+    ] = await Promise.all([
+      this.getOverview(range),
+      getPlatformDailyStatsCollection(database).find({ date: { $in: dateKeys } }).toArray(),
+      getProfilesCollection(database)
+        .find({ createdAt: { $lt: end } }, { projection: { createdAt: 1 } })
+        .toArray(),
+      getReportsCollection(database)
+        .find({ status: { $in: ['resolved', 'dismissed'] }, resolvedAt: { $gte: start, $lt: end } }, { projection: { resolvedAt: 1 } })
+        .toArray(),
+      getReportsCollection(database).countDocuments({ status: 'pending' }),
+      getAdminActionsCollection(database)
+        .find({ action: 'ban_user', createdAt: { $gte: start, $lt: end } }, { projection: { createdAt: 1 } })
+        .toArray(),
+      fetchInternalAnalyticsJson<InternalVoiceCallsStats>(
+        this.voiceUrl(),
+        `/internal/analytics/calls?since=${sinceIso}&until=${untilIso}`
+      ),
+    ]);
+
+    const rollupMap = new Map(rollupDocs.map((d) => [d.date, d]));
+    const timelineMap = new Map((overview.timeline as Array<any>).map((t) => [t.date, t]));
+    const callsByDay = new Map((voiceStats?.daily ?? []).map((d) => [d.date, d.callsMade]));
+    const resolvedByDay = new Map<string, number>();
+    for (const r of resolvedReports) {
+      if (r.resolvedAt) {
+        const dk = toUtcDateKey(r.resolvedAt);
+        resolvedByDay.set(dk, (resolvedByDay.get(dk) ?? 0) + 1);
+      }
+    }
+    const bansByDay = new Map<string, number>();
+    for (const b of banActions) {
+      const dk = toUtcDateKey(b.createdAt);
+      bansByDay.set(dk, (bansByDay.get(dk) ?? 0) + 1);
+    }
+
+    const beforeTotal = allProfiles.filter((p) => {
+      const d = p.createdAt instanceof Date ? p.createdAt : new Date(p.createdAt);
+      return d < start;
+    }).length;
+
+    let cumulativeUsers = beforeTotal;
+    const rows: CsvCell[][] = [];
+    for (const date of dateKeys) {
+      const t = timelineMap.get(date);
+      const rolled = rollupMap.get(date);
+      const usersNew = t?.users?.new ?? rolled?.users?.new ?? 0;
+      cumulativeUsers += usersNew;
+      const usersTotal = rolled?.users?.total ? Math.max(rolled.users.total, cumulativeUsers) : cumulativeUsers;
+      const usersActive = t?.users?.active ?? rolled?.users?.dau ?? 0;
+      const posts = t?.content?.posts ?? rolled?.content?.postsCreated ?? 0;
+      const reels = t?.content?.reels ?? rolled?.content?.reelsCreated ?? 0;
+      const stories = t?.content?.stories ?? rolled?.content?.storiesCreated ?? 0;
+      const messages = t?.chat?.messages ?? rolled?.chat?.messagesSent ?? 0;
+      const calls = callsByDay.get(date) ?? rolled?.chat?.callsMade ?? 0;
+      const resolved = Math.max(resolvedByDay.get(date) ?? 0, rolled?.moderation?.reportsResolved ?? 0);
+      const bans = Math.max(bansByDay.get(date) ?? 0, rolled?.moderation?.usersBanned ?? 0);
+
+      rows.push([
+        date,
+        usersTotal,
+        usersNew,
+        usersActive,
+        posts,
+        reels,
+        stories,
+        messages,
+        calls,
+        pendingReports,
+        resolved,
+        bans,
+      ]);
+    }
+
+    const slug = range.from && range.to ? `${range.from}_to_${range.to}` : range.period;
+    return {
+      csv: toCsvString(ADMIN_PLATFORM_CSV_HEADERS, rows),
+      filename: `nebron-admin-platform-${slug}.csv`,
+    };
+  }
+
+  /**
+   * Produces detailed compliance / deep-analysis bulk CSV exports (`users` | `content` | `moderation`).
+   * Does not apply user block filters (internal admin operation).
+   */
+  async bulkExport(input: {
+    type: 'users' | 'content' | 'moderation';
+    period?: '7d' | '30d' | '90d';
+    from?: string;
+    to?: string;
+  }): Promise<{ csv: string; filename: string; rowCount: number }> {
+    const database = this.db();
+    const range = getPeriodRange({ period: input.period ?? '30d', from: input.from, to: input.to }, new Date());
+    const { start, end } = range;
+    const slug = range.from && range.to ? `${range.from}_to_${range.to}` : range.period;
+
+    if (input.type === 'users') {
+      const profiles = await getProfilesCollection(database)
+        .find({ createdAt: { $gte: start, $lt: end } })
+        .sort({ createdAt: -1 })
+        .toArray();
+      const userIds = profiles.map((p) => p.userId);
+      const [postAgg, reelAgg, storyAgg, lastActiveMap] = await Promise.all([
+        userIds.length > 0
+          ? getPostsCollection(database)
+              .aggregate<{ _id: string; count: number }>([
+                { $match: { authorId: { $in: userIds }, deleted: false } },
+                { $group: { _id: '$authorId', count: { $sum: 1 } } },
+              ])
+              .toArray()
+          : Promise.resolve([]),
+        userIds.length > 0
+          ? getReelsCollection(database)
+              .aggregate<{ _id: string; count: number }>([
+                { $match: { authorId: { $in: userIds }, deleted: false } },
+                { $group: { _id: '$authorId', count: { $sum: 1 } } },
+              ])
+              .toArray()
+          : Promise.resolve([]),
+        userIds.length > 0
+          ? getStoriesCollection(database)
+              .aggregate<{ _id: string; count: number }>([
+                { $match: { authorId: { $in: userIds } } },
+                { $group: { _id: '$authorId', count: { $sum: 1 } } },
+              ])
+              .toArray()
+          : Promise.resolve([]),
+        this.getUserActivityLastDates(database),
+      ]);
+
+      const postCountMap = new Map(postAgg.map((r) => [r._id, r.count]));
+      const reelCountMap = new Map(reelAgg.map((r) => [r._id, r.count]));
+      const storyCountMap = new Map(storyAgg.map((r) => [r._id, r.count]));
+
+      const headers = [
+        'User ID',
+        'Username',
+        'Name',
+        'Signup Date',
+        'Last Active',
+        'Posts Count',
+        'Reels Count',
+        'Stories Count',
+        'Content Count',
+        'Follower Count',
+        'Verified',
+        'Banned',
+      ];
+      const rows: CsvCell[][] = profiles.map((p: any) => {
+        const pc = postCountMap.get(p.userId) ?? 0;
+        const rc = reelCountMap.get(p.userId) ?? 0;
+        const sc = storyCountMap.get(p.userId) ?? 0;
+        const createdIso = (p.createdAt instanceof Date ? p.createdAt : new Date(p.createdAt)).toISOString();
+        const lastActive = lastActiveMap.get(p.userId)?.toISOString() ?? createdIso;
+        return [
+          p.userId,
+          p.username,
+          p.name ?? '',
+          createdIso,
+          lastActive,
+          pc,
+          rc,
+          sc,
+          pc + rc + sc,
+          p.followerCount ?? 0,
+          p.isVerified ? 'true' : 'false',
+          p.isBanned ? 'true' : 'false',
+        ];
+      });
+
+      return {
+        csv: toCsvString(headers, rows),
+        filename: `nebron-bulk-users-${slug}.csv`,
+        rowCount: rows.length,
+      };
+    }
+
+    if (input.type === 'content') {
+      const [posts, reels, stories, impressions, views] = await Promise.all([
+        getPostsCollection(database)
+          .find({ deleted: false, createdAt: { $gte: start, $lt: end } })
+          .sort({ createdAt: -1 })
+          .toArray(),
+        getReelsCollection(database)
+          .find({ deleted: false, createdAt: { $gte: start, $lt: end } })
+          .sort({ createdAt: -1 })
+          .toArray(),
+        getStoriesCollection(database)
+          .find({ createdAt: { $gte: start, $lt: end } })
+          .sort({ createdAt: -1 })
+          .toArray(),
+        getImpressionsCollection(database).find({ seenAt: { $gte: start, $lt: end } }).toArray(),
+        getContentViewsCollection(database).find({ startedAt: { $gte: start, $lt: end } }).toArray(),
+      ]);
+
+      const authorIds = Array.from(
+        new Set([
+          ...posts.map((p) => p.authorId),
+          ...reels.map((r) => r.authorId),
+          ...stories.map((s) => s.authorId),
+        ])
+      );
+      const authorProfiles =
+        authorIds.length > 0
+          ? await getProfilesCollection(database)
+              .find({ userId: { $in: authorIds } }, { projection: { userId: 1, username: 1 } })
+              .toArray()
+          : [];
+      const usernameMap = new Map(authorProfiles.map((p) => [p.userId, p.username]));
+
+      const impsMap = new Map<string, number>();
+      const reachMap = new Map<string, Set<string>>();
+      for (const imp of impressions) {
+        const k = `${imp.contentType}:${imp.contentId}`;
+        impsMap.set(k, (impsMap.get(k) ?? 0) + 1);
+        if (!reachMap.has(k)) reachMap.set(k, new Set());
+        reachMap.get(k)!.add(imp.userId);
+      }
+      const viewsMap = new Map<string, number>();
+      for (const v of views) {
+        const k = `${v.contentType}:${v.contentId}`;
+        viewsMap.set(k, (viewsMap.get(k) ?? 0) + 1);
+      }
+
+      const headers = [
+        'Content Type',
+        'Content ID',
+        'Author ID',
+        'Author Username',
+        'Created At',
+        'Preview',
+        'Impressions',
+        'Reach',
+        'Views',
+        'Likes',
+        'Comments',
+        'Shares',
+        'Saves',
+        'Engagement Score',
+      ];
+      const rows: CsvCell[][] = [];
+
+      for (const p of posts) {
+        const id = p._id.toString();
+        const k = `post:${id}`;
+        const imps = impsMap.get(k) ?? 0;
+        const likes = p.likeCount ?? 0;
+        const comments = p.commentCount ?? 0;
+        const shares = p.shareCount ?? 0;
+        const saves = p.saveCount ?? 0;
+        const score = Number((likes + comments * 2 + shares * 3 + saves * 2 + imps * 0.05).toFixed(2));
+        rows.push([
+          'post',
+          id,
+          p.authorId,
+          usernameMap.get(p.authorId) ?? p.authorId,
+          (p.createdAt instanceof Date ? p.createdAt : new Date(p.createdAt)).toISOString(),
+          (p.body || '').slice(0, 120),
+          imps,
+          reachMap.get(k)?.size ?? 0,
+          '',
+          likes,
+          comments,
+          shares,
+          saves,
+          score,
+        ]);
+      }
+
+      for (const r of reels) {
+        const id = r._id.toString();
+        const k = `reel:${id}`;
+        const imps = impsMap.get(k) ?? 0;
+        const vCount = Math.max(r.viewCount ?? 0, viewsMap.get(k) ?? 0);
+        const likes = r.likeCount ?? 0;
+        const comments = r.commentCount ?? 0;
+        const shares = r.shareCount ?? 0;
+        const saves = r.saveCount ?? 0;
+        const score = Number((likes + comments * 2 + shares * 3 + saves * 2 + vCount * 0.1).toFixed(2));
+        rows.push([
+          'reel',
+          id,
+          r.authorId,
+          usernameMap.get(r.authorId) ?? r.authorId,
+          (r.createdAt instanceof Date ? r.createdAt : new Date(r.createdAt)).toISOString(),
+          (r.caption || 'Reel').slice(0, 120),
+          imps,
+          reachMap.get(k)?.size ?? 0,
+          vCount,
+          likes,
+          comments,
+          shares,
+          saves,
+          score,
+        ]);
+      }
+
+      for (const s of stories) {
+        const id = s._id.toString();
+        const k = `story:${id}`;
+        const vCount = Math.max(s.viewers?.length ?? 0, viewsMap.get(k) ?? 0);
+        rows.push([
+          'story',
+          id,
+          s.authorId,
+          usernameMap.get(s.authorId) ?? s.authorId,
+          (s.createdAt instanceof Date ? s.createdAt : new Date(s.createdAt)).toISOString(),
+          (s.caption || 'Story').slice(0, 120),
+          impsMap.get(k) ?? 0,
+          reachMap.get(k)?.size ?? 0,
+          vCount,
+          '',
+          '',
+          '',
+          '',
+          Number((vCount * 0.1).toFixed(2)),
+        ]);
+      }
+
+      return {
+        csv: toCsvString(headers, rows),
+        filename: `nebron-bulk-content-${slug}.csv`,
+        rowCount: rows.length,
+      };
+    }
+
+    // type === 'moderation'
+    const reports = await getReportsCollection(database)
+      .find({ createdAt: { $gte: start, $lt: end } })
+      .sort({ createdAt: -1 })
+      .toArray();
+    const adminIds = Array.from(
+      new Set(reports.map((r) => r.resolvedBy).filter((v): v is string => Boolean(v)))
+    );
+    const adminProfiles =
+      adminIds.length > 0
+        ? await getProfilesCollection(database)
+            .find({ userId: { $in: adminIds } }, { projection: { userId: 1, username: 1 } })
+            .toArray()
+        : [];
+    const adminMap = new Map(adminProfiles.map((p) => [p.userId, p.username]));
+
+    const headers = [
+      'Report ID',
+      'Created At',
+      'Reporter ID',
+      'Target Type',
+      'Target ID',
+      'Target Owner ID',
+      'Reason',
+      'Status',
+      'Resolved At',
+      'Resolution Note',
+      'Admin ID',
+      'Admin Username',
+    ];
+    const rows: CsvCell[][] = reports.map((r) => [
+      r._id.toString(),
+      (r.createdAt instanceof Date ? r.createdAt : new Date(r.createdAt)).toISOString(),
+      r.reporterId,
+      r.targetType,
+      r.targetId,
+      r.targetOwnerId,
+      r.reason,
+      r.status,
+      r.resolvedAt ? (r.resolvedAt instanceof Date ? r.resolvedAt : new Date(r.resolvedAt)).toISOString() : '',
+      r.resolutionNote ?? '',
+      r.resolvedBy ?? '',
+      r.resolvedBy ? adminMap.get(r.resolvedBy) ?? r.resolvedBy : '',
+    ]);
+
+    return {
+      csv: toCsvString(headers, rows),
+      filename: `nebron-bulk-moderation-${slug}.csv`,
+      rowCount: rows.length,
+    };
   }
 }
 

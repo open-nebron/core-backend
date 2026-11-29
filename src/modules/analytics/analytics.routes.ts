@@ -11,27 +11,39 @@ import {
   analyticsCurveRateLimiter,
   analyticsDecayRateLimiter,
   analyticsDepthRateLimiter,
+  analyticsExportCsvRateLimiter,
+  analyticsExportPdfRateLimiter,
   analyticsHashtagsRateLimiter,
+  analyticsPrintTokenRateLimiter,
   analyticsSpeedRateLimiter,
   analyticsTrafficRateLimiter,
 } from '../../plugins/rate-limit.js';
 import { defaultEngagementDepthService } from './engagement-depth.js';
 import { defaultAnalyticsInsightsService } from './insights.service.js';
 import {
+  analyticsExportCsvQuerySchema,
+  analyticsExportPdfQuerySchema,
   analyticsListQuerySchema,
+  analyticsOverviewQuerySchema,
   analyticsPeriodQuerySchema,
   bestTimeQuerySchema,
   contentCompareQuerySchema,
   contentDetailParamsSchema,
+  createReportScheduleSchema,
   crossCompareQuerySchema,
   hashtagAnalyticsQuerySchema,
   impressionSchema,
   profileVisitSchema,
+  reportScheduleIdParamSchema,
+  updateReportScheduleSchema,
+  verifyPrintTokenQuerySchema,
   viewEndSchema,
   viewHeartbeatSchema,
   viewStartSchema,
 } from './analytics.schema.js';
 import { defaultAnalyticsService } from './analytics.service.js';
+import { defaultReportSchedulesService } from './report-schedules.service.js';
+import type { AnalyticsContentType } from '../../db/mongo.js';
 
 /**
  * Registers analytics beacon ingestion endpoints and creator analytics query routes.
@@ -202,19 +214,17 @@ export const analyticsRoutes: FastifyPluginAsync = async (app: FastifyInstance) 
     {
       preHandler: [authenticateRequest],
       schema: {
-        description: 'Get creator analytics overview for 7d|30d|90d',
+        description: 'Get creator analytics overview for 7d|30d|90d or custom from/to range',
         tags: ['Analytics'],
-        querystring: {
-          type: 'object',
-          properties: {
-            period: { type: 'string', enum: ['7d', '30d', '90d'], default: '30d' },
-          },
-        },
       },
     },
     async (request: FastifyRequest, reply: FastifyReply) => {
-      const { period } = analyticsPeriodQuerySchema.parse(request.query);
-      const data = await defaultAnalyticsService.getOverview(request.user.userId, period);
+      const { period, from, to, compare } = analyticsOverviewQuerySchema.parse(request.query);
+      const data = await defaultAnalyticsService.getOverview(
+        request.user.userId,
+        { period, from, to },
+        { compare }
+      );
       return reply.status(200).send(data);
     }
   );
@@ -226,21 +236,13 @@ export const analyticsRoutes: FastifyPluginAsync = async (app: FastifyInstance) 
       schema: {
         description: 'Get per-post analytics sorted by createdAt DESC',
         tags: ['Analytics'],
-        querystring: {
-          type: 'object',
-          properties: {
-            period: { type: 'string', enum: ['7d', '30d', '90d'], default: '30d' },
-            limit: { type: 'integer', minimum: 1, maximum: 50, default: 20 },
-            before: { type: 'string', format: 'date-time' },
-          },
-        },
       },
     },
     async (request: FastifyRequest, reply: FastifyReply) => {
-      const { period, limit, before } = analyticsListQuerySchema.parse(request.query);
+      const { period, from, to, limit, before } = analyticsListQuerySchema.parse(request.query);
       const data = await defaultAnalyticsService.getPostsAnalytics(
         request.user.userId,
-        period,
+        { period, from, to },
         limit,
         before
       );
@@ -255,21 +257,13 @@ export const analyticsRoutes: FastifyPluginAsync = async (app: FastifyInstance) 
       schema: {
         description: 'Get per-reel analytics with watch duration and completion rate',
         tags: ['Analytics'],
-        querystring: {
-          type: 'object',
-          properties: {
-            period: { type: 'string', enum: ['7d', '30d', '90d'], default: '30d' },
-            limit: { type: 'integer', minimum: 1, maximum: 50, default: 20 },
-            before: { type: 'string', format: 'date-time' },
-          },
-        },
       },
     },
     async (request: FastifyRequest, reply: FastifyReply) => {
-      const { period, limit, before } = analyticsListQuerySchema.parse(request.query);
+      const { period, from, to, limit, before } = analyticsListQuerySchema.parse(request.query);
       const data = await defaultAnalyticsService.getReelsAnalytics(
         request.user.userId,
-        period,
+        { period, from, to },
         limit,
         before
       );
@@ -284,21 +278,13 @@ export const analyticsRoutes: FastifyPluginAsync = async (app: FastifyInstance) 
       schema: {
         description: 'Get per-story analytics including tapsForward, tapsBack, and exits',
         tags: ['Analytics'],
-        querystring: {
-          type: 'object',
-          properties: {
-            period: { type: 'string', enum: ['7d', '30d', '90d'], default: '30d' },
-            limit: { type: 'integer', minimum: 1, maximum: 50, default: 20 },
-            before: { type: 'string', format: 'date-time' },
-          },
-        },
       },
     },
     async (request: FastifyRequest, reply: FastifyReply) => {
-      const { period, limit, before } = analyticsListQuerySchema.parse(request.query);
+      const { period, from, to, limit, before } = analyticsListQuerySchema.parse(request.query);
       const data = await defaultAnalyticsService.getStoriesAnalytics(
         request.user.userId,
-        period,
+        { period, from, to },
         limit,
         before
       );
@@ -313,30 +299,16 @@ export const analyticsRoutes: FastifyPluginAsync = async (app: FastifyInstance) 
       schema: {
         description: 'Get daily time series analytics for a single owned content item',
         tags: ['Analytics'],
-        params: {
-          type: 'object',
-          required: ['contentType', 'contentId'],
-          properties: {
-            contentType: { type: 'string', enum: ['post', 'reel', 'story'] },
-            contentId: { type: 'string' },
-          },
-        },
-        querystring: {
-          type: 'object',
-          properties: {
-            period: { type: 'string', enum: ['7d', '30d', '90d'], default: '30d' },
-          },
-        },
       },
     },
     async (request: FastifyRequest, reply: FastifyReply) => {
       const { contentType, contentId } = contentDetailParamsSchema.parse(request.params);
-      const { period } = analyticsPeriodQuerySchema.parse(request.query);
+      const { period, from, to } = analyticsPeriodQuerySchema.parse(request.query);
       const data = await defaultAnalyticsService.getContentDeepDive(
         request.user.userId,
         contentType,
         contentId,
-        period
+        { period, from, to }
       );
       return reply.status(200).send(data);
     }
@@ -377,17 +349,15 @@ export const analyticsRoutes: FastifyPluginAsync = async (app: FastifyInstance) 
       schema: {
         description: 'Get aggregated follower growth and active hours (no PII exposed)',
         tags: ['Analytics'],
-        querystring: {
-          type: 'object',
-          properties: {
-            period: { type: 'string', enum: ['7d', '30d', '90d'], default: '30d' },
-          },
-        },
       },
     },
     async (request: FastifyRequest, reply: FastifyReply) => {
-      const { period } = analyticsPeriodQuerySchema.parse(request.query);
-      const data = await defaultAnalyticsService.getAudienceAnalytics(request.user.userId, period);
+      const { period, from, to } = analyticsPeriodQuerySchema.parse(request.query);
+      const data = await defaultAnalyticsService.getAudienceAnalytics(request.user.userId, {
+        period,
+        from,
+        to,
+      });
       return reply.status(200).send(data);
     }
   );
@@ -507,9 +477,10 @@ export const analyticsRoutes: FastifyPluginAsync = async (app: FastifyInstance) 
     },
     async (request: FastifyRequest, reply: FastifyReply) => {
       const { period, limit } = hashtagAnalyticsQuerySchema.parse(request.query);
+      const q = request.query as { from?: string; to?: string };
       const data = await defaultAnalyticsInsightsService.getHashtagAnalytics(
         request.user.userId,
-        period,
+        { period, from: q.from, to: q.to },
         limit
       );
       return reply.status(200).send(data);
@@ -527,10 +498,11 @@ export const analyticsRoutes: FastifyPluginAsync = async (app: FastifyInstance) 
     },
     async (request: FastifyRequest, reply: FastifyReply) => {
       const { contentType, period } = bestTimeQuerySchema.parse(request.query);
+      const q = request.query as { from?: string; to?: string };
       const data = await defaultAnalyticsInsightsService.getBestTime(
         request.user.userId,
         contentType,
-        period
+        { period, from: q.from, to: q.to }
       );
       return reply.status(200).send(data);
     }
@@ -546,10 +518,10 @@ export const analyticsRoutes: FastifyPluginAsync = async (app: FastifyInstance) 
       },
     },
     async (request: FastifyRequest, reply: FastifyReply) => {
-      const { period } = analyticsPeriodQuerySchema.parse(request.query);
+      const { period, from, to } = analyticsPeriodQuerySchema.parse(request.query);
       const data = await defaultAnalyticsInsightsService.getAudienceActivity(
         request.user.userId,
-        period
+        { period, from, to }
       );
       return reply.status(200).send(data);
     }
@@ -565,10 +537,10 @@ export const analyticsRoutes: FastifyPluginAsync = async (app: FastifyInstance) 
       },
     },
     async (request: FastifyRequest, reply: FastifyReply) => {
-      const { period } = analyticsPeriodQuerySchema.parse(request.query);
+      const { period, from, to } = analyticsPeriodQuerySchema.parse(request.query);
       const data = await defaultAnalyticsInsightsService.getAudienceGrowth(
         request.user.userId,
-        period
+        { period, from, to }
       );
       return reply.status(200).send(data);
     }
@@ -584,10 +556,10 @@ export const analyticsRoutes: FastifyPluginAsync = async (app: FastifyInstance) 
       },
     },
     async (request: FastifyRequest, reply: FastifyReply) => {
-      const { period } = analyticsPeriodQuerySchema.parse(request.query);
+      const { period, from, to } = analyticsPeriodQuerySchema.parse(request.query);
       const data = await defaultAnalyticsInsightsService.getAudienceSources(
         request.user.userId,
-        period
+        { period, from, to }
       );
       return reply.status(200).send(data);
     }
@@ -610,6 +582,171 @@ export const analyticsRoutes: FastifyPluginAsync = async (app: FastifyInstance) 
         contentIds
       );
       return reply.status(200).send(data);
+    }
+  );
+
+  // === V4.5-4 Export (CSV / PDF / Print Token) & Scheduled Reports ===
+
+  app.get(
+    '/analytics/me/export/csv',
+    {
+      preHandler: [authenticateRequest, analyticsExportCsvRateLimiter],
+      schema: {
+        description: 'Export owned creator analytics as CSV (rate limited 5/day)',
+        tags: ['Analytics'],
+      },
+    },
+    async (request: FastifyRequest, reply: FastifyReply) => {
+      const { period, from, to, types } = analyticsExportCsvQuerySchema.parse(request.query);
+      const typeMap: Record<string, AnalyticsContentType> = {
+        post: 'post',
+        posts: 'post',
+        reel: 'reel',
+        reels: 'reel',
+        story: 'story',
+        stories: 'story',
+      };
+      const parsedTypes = types
+        ? Array.from(
+            new Set(
+              types
+                .split(',')
+                .map((s) => typeMap[s.trim().toLowerCase()])
+                .filter((v): v is AnalyticsContentType => Boolean(v))
+            )
+          )
+        : undefined;
+
+      const { csv, filename } = await defaultAnalyticsService.exportCreatorCsv(
+        request.user.userId,
+        { period, from, to, types: parsedTypes }
+      );
+      return reply
+        .status(200)
+        .header('Content-Type', 'text/csv; charset=utf-8')
+        .header('Content-Disposition', `attachment; filename="${filename}"`)
+        .send(csv);
+    }
+  );
+
+  app.get(
+    '/analytics/me/export/pdf',
+    {
+      preHandler: [authenticateRequest, analyticsExportPdfRateLimiter],
+      schema: {
+        description: 'Export owned creator analytics PDF report (rate limited 3/day)',
+        tags: ['Analytics'],
+      },
+    },
+    async (request: FastifyRequest, reply: FastifyReply) => {
+      const { period, from, to } = analyticsExportPdfQuerySchema.parse(request.query);
+      const { pdfBuffer, filename } = await defaultAnalyticsService.exportCreatorPdf(
+        request.user.userId,
+        { period, from, to }
+      );
+      return reply
+        .status(200)
+        .header('Content-Type', 'application/pdf')
+        .header('Content-Disposition', `attachment; filename="${filename}"`)
+        .send(pdfBuffer);
+    }
+  );
+
+  app.post(
+    '/analytics/me/export/print-token',
+    {
+      preHandler: [authenticateRequest, analyticsPrintTokenRateLimiter],
+      schema: {
+        description: 'Issue signed 60s print token for /analytics/print rendering',
+        tags: ['Analytics'],
+      },
+    },
+    async (request: FastifyRequest, reply: FastifyReply) => {
+      const { period, from, to } = analyticsExportPdfQuerySchema.parse(request.body ?? request.query ?? {});
+      const data = await defaultAnalyticsService.createPrintToken(request.user.userId, {
+        period,
+        from,
+        to,
+      });
+      return reply.status(200).send(data);
+    }
+  );
+
+  app.get(
+    '/analytics/verify-token',
+    {
+      schema: {
+        description: 'Validate one-time print JWT and return report snapshot',
+        tags: ['Analytics'],
+      },
+    },
+    async (request: FastifyRequest, reply: FastifyReply) => {
+      const { token } = verifyPrintTokenQuerySchema.parse(request.query);
+      try {
+        const data = await defaultAnalyticsService.verifyAndLoadPrintReport(token);
+        return reply.status(200).send(data);
+      } catch {
+        return reply.status(401).send({
+          error: { code: 'invalid_print_token', message: 'Invalid or expired analytics print token' },
+        });
+      }
+    }
+  );
+
+  app.get(
+    '/analytics/me/reports/schedules',
+    { preHandler: [authenticateRequest] },
+    async (request: FastifyRequest, reply: FastifyReply) => {
+      const data = await defaultReportSchedulesService.listSchedules(request.user.userId);
+      return reply.status(200).send(data);
+    }
+  );
+
+  app.post(
+    '/analytics/me/reports/schedules',
+    { preHandler: [authenticateRequest] },
+    async (request: FastifyRequest, reply: FastifyReply) => {
+      const body = createReportScheduleSchema.parse(request.body);
+      const data = await defaultReportSchedulesService.createSchedule(request.user.userId, body);
+      return reply.status(201).send(data);
+    }
+  );
+
+  app.put(
+    '/analytics/me/reports/schedules/:id',
+    { preHandler: [authenticateRequest] },
+    async (request: FastifyRequest, reply: FastifyReply) => {
+      const { id } = reportScheduleIdParamSchema.parse(request.params);
+      const body = updateReportScheduleSchema.parse(request.body);
+      const data = await defaultReportSchedulesService.updateSchedule(request.user.userId, id, body);
+      return reply.status(200).send(data);
+    }
+  );
+
+  app.delete(
+    '/analytics/me/reports/schedules/:id',
+    { preHandler: [authenticateRequest] },
+    async (request: FastifyRequest, reply: FastifyReply) => {
+      const { id } = reportScheduleIdParamSchema.parse(request.params);
+      const data = await defaultReportSchedulesService.deleteSchedule(request.user.userId, id);
+      return reply.status(200).send(data);
+    }
+  );
+
+  app.get(
+    '/analytics/me/reports/schedules/:id/preview',
+    { preHandler: [authenticateRequest] },
+    async (request: FastifyRequest, reply: FastifyReply) => {
+      const { id } = reportScheduleIdParamSchema.parse(request.params);
+      const { pdfBuffer, filename } = await defaultReportSchedulesService.previewSchedulePdf(
+        request.user.userId,
+        id
+      );
+      return reply
+        .status(200)
+        .header('Content-Type', 'application/pdf')
+        .header('Content-Disposition', `attachment; filename="preview-${filename}"`)
+        .send(pdfBuffer);
     }
   );
 };

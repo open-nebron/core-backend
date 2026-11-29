@@ -247,3 +247,31 @@ export const adminAnalyticsRateLimiter = createRedisRateLimiter({
   keyPrefix: 'ratelimit:admin_analytics',
   keyGenerator: userKeyGen,
 });
+
+export const analyticsExportCsvRateLimiter = createRedisRateLimiter({
+  limit: 5,
+  windowSeconds: 86400,
+  keyPrefix: 'ratelimit:analytics_export_csv',
+  keyGenerator: userKeyGen,
+});
+
+export const analyticsExportPdfRateLimiter = createRedisRateLimiter({
+  limit: 3,
+  windowSeconds: 86400,
+  keyPrefix: 'ratelimit:analytics_export_pdf',
+  keyGenerator: userKeyGen,
+});
+
+export const adminBulkExportRateLimiter = createRedisRateLimiter({
+  limit: 2,
+  windowSeconds: 86400,
+  keyPrefix: 'ratelimit:admin_bulk_export',
+  keyGenerator: userKeyGen,
+});
+
+export const analyticsPrintTokenRateLimiter = createRedisRateLimiter({
+  limit: 30,
+  windowSeconds: 60,
+  keyPrefix: 'ratelimit:analytics_print_token',
+  keyGenerator: userKeyGen,
+});
