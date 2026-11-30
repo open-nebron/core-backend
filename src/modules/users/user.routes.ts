@@ -1,6 +1,10 @@
 import type { FastifyInstance, FastifyPluginAsync, FastifyRequest, FastifyReply } from 'fastify';
 import { authenticateRequest } from '../../auth/hook.js';
-import { userSearchRateLimiter, userGetRateLimiter } from '../../plugins/rate-limit.js';
+import {
+  userSearchRateLimiter,
+  userGetRateLimiter,
+  internalResolveUsernamesRateLimiter,
+} from '../../plugins/rate-limit.js';
 import {
   getProfilesCollection,
   getFollowsCollection,
@@ -13,7 +17,7 @@ import {
   type ProfileDocument,
   DEFAULT_PRIVACY,
 } from '../../db/mongo.js';
-import { NotFoundError, BlockedError } from '../../utils/errors.js';
+import { NotFoundError, BlockedError, ForbiddenError } from '../../utils/errors.js';
 import { computePublicUrl } from '../../lib/r2.js';
 import { env } from '../../config/env.js';
 import { getRedisClient } from '../../db/redis.js';
@@ -47,6 +51,13 @@ async function authenticateUserOrInternal(
     return;
   }
   return authenticateRequest(request, reply);
+}
+
+async function verifyInternalToken(request: FastifyRequest): Promise<void> {
+  const incoming = request.headers['x-internal-token'];
+  if (!incoming || incoming !== env.INTERNAL_TOKEN) {
+    throw new ForbiddenError('Invalid internal token', 'forbidden');
+  }
 }
 
 async function computeUserStats(
@@ -571,6 +582,69 @@ export const userRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
       }
 
       return reply.status(200).send(responseObj);
+    }
+  );
+
+  // POST /users/resolve-usernames (internal batch resolution for chat-service)
+  app.post<{ Body: { usernames: string[] } }>(
+    '/users/resolve-usernames',
+    {
+      preHandler: [verifyInternalToken, internalResolveUsernamesRateLimiter],
+      schema: {
+        description: 'Internal batch resolve usernames to userIds (case-insensitive)',
+        tags: ['Users', 'Internal'],
+        body: {
+          type: 'object',
+          required: ['usernames'],
+          additionalProperties: false,
+          properties: {
+            usernames: {
+              type: 'array',
+              minItems: 1,
+              maxItems: 50,
+              items: { type: 'string', minLength: 1, maxLength: 64 },
+            },
+          },
+        },
+        response: {
+          200: {
+            type: 'object',
+            additionalProperties: {
+              anyOf: [{ type: 'string' }, { type: 'null' }],
+            },
+          },
+        },
+      },
+    },
+    async (request, reply) => {
+      const normalized = Array.from(
+        new Set(
+          request.body.usernames
+            .map((u) => u.trim().toLowerCase())
+            .filter((u) => u.length > 0)
+        )
+      );
+
+      const result: Record<string, string | null> = {};
+      for (const uname of normalized) {
+        result[uname] = null;
+      }
+
+      if (normalized.length > 0) {
+        const docs = await getProfilesCollection()
+          .find(
+            { username: { $in: normalized } },
+            { projection: { userId: 1, username: 1 } }
+          )
+          .toArray();
+        for (const doc of docs) {
+          if (doc.username) {
+            result[doc.username.toLowerCase()] = doc.userId;
+          }
+        }
+      }
+
+      return reply.status(200).send(result);
     }
   );
 };

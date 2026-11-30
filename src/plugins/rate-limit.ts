@@ -282,3 +282,10 @@ export const publicHashtagReadRateLimiter = createRedisRateLimiter({
   keyPrefix: 'ratelimit:hashtag_public_read',
   keyGenerator: (req) => req.ip || (req.headers['x-forwarded-for'] as string) || 'unknown',
 });
+
+export const internalResolveUsernamesRateLimiter = createRedisRateLimiter({
+  limit: 300,
+  windowSeconds: 60,
+  keyPrefix: 'ratelimit:internal_resolve_usernames',
+  keyGenerator: (req) => String(req.headers['x-internal-token'] || req.ip || 'internal'),
+});
