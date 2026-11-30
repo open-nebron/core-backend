@@ -9,6 +9,12 @@ import type {
   CoreReportResolved,
   CoreUserBanned,
   CoreUserUnbanned,
+  CoreProfileUpdated,
+  CoreVerificationRequested,
+  CoreVerificationCancelled,
+  CoreUserVerified,
+  CoreVerificationRejected,
+  CoreUserUnverified,
 } from '@nebron/contracts';
 
 export class RedisStreamsEventPublisher {
@@ -61,6 +67,30 @@ export class RedisStreamsEventPublisher {
 
   async publishUserUnbanned(payload: CoreUserUnbanned): Promise<void> {
     await this.publish('core.user.unbanned', payload);
+  }
+
+  async publishProfileUpdated(payload: CoreProfileUpdated): Promise<void> {
+    await this.publish('core.profile.updated', payload);
+  }
+
+  async publishVerificationRequested(payload: CoreVerificationRequested): Promise<void> {
+    await this.publish('core.verification.requested', payload);
+  }
+
+  async publishVerificationCancelled(payload: CoreVerificationCancelled): Promise<void> {
+    await this.publish('core.verification.cancelled', payload);
+  }
+
+  async publishUserVerified(payload: CoreUserVerified): Promise<void> {
+    await this.publish('core.user.verified', payload);
+  }
+
+  async publishVerificationRejected(payload: CoreVerificationRejected): Promise<void> {
+    await this.publish('core.verification.rejected', payload);
+  }
+
+  async publishUserUnverified(payload: CoreUserUnverified): Promise<void> {
+    await this.publish('core.user.unverified', payload);
   }
 }
 

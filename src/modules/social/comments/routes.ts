@@ -63,6 +63,7 @@ const authorSchema = {
     username: { type: 'string' },
     name: { type: 'string', nullable: true },
     avatarUrl: { type: 'string', nullable: true },
+    verified: { type: 'boolean' },
   },
   required: ['userId', 'username'],
 };

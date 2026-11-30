@@ -166,6 +166,9 @@ describe('Profile and Health API Routes', () => {
         followerCount: 0,
         followingCount: 0,
         postCount: 0,
+        verified: false,
+        verifiedAt: null,
+        verificationCategory: null,
         createdAt: now.toISOString(),
         updatedAt: now.toISOString(),
       });

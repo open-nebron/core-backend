@@ -28,6 +28,9 @@ export interface ProfileResponse {
   followerCount: number;
   followingCount: number;
   postCount: number;
+  verified: boolean;
+  verifiedAt?: string | null;
+  verificationCategory?: string | null;
   createdAt: string;
   updatedAt?: string;
 }
@@ -55,6 +58,9 @@ export function formatProfileResponse(doc: ProfileDocument): ProfileResponse {
     followerCount: doc.followerCount ?? 0,
     followingCount: doc.followingCount ?? 0,
     postCount: doc.postCount ?? 0,
+    verified: Boolean(doc.verified),
+    verifiedAt: doc.verifiedAt ? doc.verifiedAt.toISOString() : null,
+    verificationCategory: doc.verificationCategory ?? null,
     createdAt: doc.createdAt.toISOString(),
     updatedAt: doc.updatedAt ? doc.updatedAt.toISOString() : undefined,
   };
@@ -224,6 +230,10 @@ export class ProfileService {
       messageRequestPolicy: 'known',
       avatarKey: null,
       bannerKey: null,
+      verified: false,
+      verifiedAt: null,
+      verifiedBy: null,
+      verificationCategory: null,
       createdAt: now,
       updatedAt: now,
     };

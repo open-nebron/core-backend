@@ -41,8 +41,35 @@ export interface ProfileDocument {
   isBanned?: boolean;
   bannedAt?: Date | null;
   bannedReason?: string | null;
+  verified?: boolean;
+  verifiedAt?: Date | null;
+  verifiedBy?: string | null;
+  verificationCategory?: string | null;
   createdAt: Date;
   updatedAt: Date;
+}
+
+export type VerificationCategory =
+  | 'creator'
+  | 'brand'
+  | 'public_figure'
+  | 'journalist'
+  | 'government'
+  | 'other';
+
+export type VerificationRequestStatus = 'pending' | 'approved' | 'rejected';
+
+export interface VerificationRequestDocument {
+  _id?: any;
+  userId: string;
+  category: VerificationCategory;
+  reason: string;
+  documentUrl: string | null;
+  status: VerificationRequestStatus;
+  reviewedBy: string | null;
+  reviewedAt: Date | null;
+  rejectionReason: string | null;
+  createdAt: Date;
 }
 
 export interface PostDocument {
@@ -820,6 +847,29 @@ export async function initMongoIndexes(database: Db): Promise<void> {
     { userId: 1, active: 1 },
     { name: 'idx_report_schedules_user_active' }
   );
+
+  const verificationRequests = database.collection<VerificationRequestDocument>('verification_requests');
+  await verificationRequests.createIndex(
+    { status: 1, createdAt: -1 },
+    { name: 'idx_verification_requests_status_created' }
+  );
+  await verificationRequests.createIndex(
+    { userId: 1, status: 1 },
+    { name: 'idx_verification_requests_user_status' }
+  );
+
+  // Backfill verified fields on existing profiles idempotently
+  await database.collection<ProfileDocument>('profiles').updateMany(
+    { verified: { $exists: false } },
+    {
+      $set: {
+        verified: false,
+        verifiedAt: null,
+        verifiedBy: null,
+        verificationCategory: null,
+      },
+    }
+  );
 }
 
 export function getDb(): Db {
@@ -831,6 +881,12 @@ export function getDb(): Db {
 
 export function getProfilesCollection(dbInstance?: Db): Collection<ProfileDocument> {
   return (dbInstance ?? getDb()).collection<ProfileDocument>('profiles');
+}
+
+export function getVerificationRequestsCollection(
+  dbInstance?: Db
+): Collection<VerificationRequestDocument> {
+  return (dbInstance ?? getDb()).collection<VerificationRequestDocument>('verification_requests');
 }
 
 export function getMongoClient(): MongoClient {

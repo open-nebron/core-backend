@@ -40,6 +40,7 @@ export interface ReelAuthorResponse {
   username: string;
   name: string | null;
   avatarUrl: string | null;
+  verified: boolean;
   isFollowing: boolean;
 }
 
@@ -219,6 +220,7 @@ export class ReelsService {
           username: author?.username || 'unknown',
           name: author?.name ?? null,
           avatarUrl: author ? computePublicUrl(author.avatarKey, author.updatedAt) : null,
+          verified: Boolean(author?.verified),
           isFollowing: doc.authorId === viewerId ? false : followingSet.has(doc.authorId),
         },
       };

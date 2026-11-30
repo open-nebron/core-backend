@@ -27,6 +27,7 @@ export interface UserFollowItem {
   username: string;
   name: string | null;
   avatarUrl: string | null;
+  verified: boolean;
   isFollowingViewer: boolean;
   isFollowedByViewer?: boolean;
 }
@@ -36,6 +37,7 @@ export interface UserSuggestionItem {
   username: string;
   name: string | null;
   avatarUrl: string | null;
+  verified: boolean;
   followerCount: number;
 }
 
@@ -175,6 +177,7 @@ export class FollowService {
         username: p?.username || 'unknown',
         name: p?.name ?? null,
         avatarUrl: p ? computePublicUrl(p.avatarKey, p.updatedAt) : null,
+        verified: Boolean(p?.verified),
         isFollowingViewer: isFollowed,
         isFollowedByViewer: isFollowed,
       };
@@ -212,6 +215,7 @@ export class FollowService {
         username: p?.username || 'unknown',
         name: p?.name ?? null,
         avatarUrl: p ? computePublicUrl(p.avatarKey, p.updatedAt) : null,
+        verified: Boolean(p?.verified),
         isFollowingViewer: isFollowed,
         isFollowedByViewer: isFollowed,
       };
@@ -233,6 +237,7 @@ export class FollowService {
       username: p.username,
       name: p.name ?? null,
       avatarUrl: computePublicUrl(p.avatarKey, p.updatedAt),
+      verified: Boolean(p.verified),
       followerCount: p.followerCount ?? 0,
     }));
   }

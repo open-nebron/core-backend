@@ -49,6 +49,7 @@ export interface StoryGroupResponse {
   username: string;
   name: string | null;
   avatarUrl: string | null;
+  verified: boolean;
   isMine: boolean;
   stories: StoryResponse[];
   hasUnviewed: boolean;
@@ -311,6 +312,7 @@ export class StoriesService {
           username: profile?.username || 'unknown',
           name: profile?.name ?? null,
           avatarUrl: profile ? computePublicUrl(profile.avatarKey, profile.updatedAt) : null,
+          verified: Boolean(profile?.verified),
           isMine,
           stories: formattedStories,
           hasUnviewed,
@@ -372,6 +374,7 @@ export class StoriesService {
       username: profile.username,
       name: profile.name ?? null,
       avatarUrl: computePublicUrl(profile.avatarKey, profile.updatedAt),
+      verified: Boolean(profile.verified),
       isMine: viewerId === targetUserId,
       stories,
       hasUnviewed,

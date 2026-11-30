@@ -41,6 +41,7 @@ export interface CommentAuthor {
   username: string;
   name: string | null;
   avatarUrl: string | null;
+  verified: boolean;
 }
 
 export interface ReplyToUser {
@@ -155,6 +156,7 @@ export class CommentService {
       username: profile?.username || 'unknown',
       name: profile?.name ?? null,
       avatarUrl: profile ? computePublicUrl(profile.avatarKey, profile.updatedAt) : null,
+      verified: Boolean(profile?.verified),
     };
   }
 
@@ -536,7 +538,7 @@ export class CommentService {
     const idStr = doc._id.toString();
     const isBlockedPlaceholder = Boolean(doc.deleted && blockedIds.has(doc.authorId));
     const author = isBlockedPlaceholder
-      ? { userId: 'deleted', username: 'deleted', name: null, avatarUrl: null }
+      ? { userId: 'deleted', username: 'deleted', name: null, avatarUrl: null, verified: false }
       : this.formatAuthor(profileMap.get(doc.authorId), doc.authorId);
 
     const replyToProfile = doc.replyToUserId ? profileMap.get(doc.replyToUserId) : undefined;

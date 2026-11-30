@@ -35,6 +35,7 @@ export interface AuthorSummary {
   username: string;
   name: string | null;
   avatarUrl: string | null;
+  verified: boolean;
 }
 
 export interface PostResponse {
@@ -241,6 +242,7 @@ export class PostService {
         username: authorProfile?.username || 'unknown',
         name: authorProfile?.name ?? null,
         avatarUrl: authorProfile ? computePublicUrl(authorProfile.avatarKey, authorProfile.updatedAt) : null,
+        verified: Boolean(authorProfile?.verified),
       },
     };
   }
@@ -302,6 +304,7 @@ export class PostService {
           username: authorProfile?.username || 'unknown',
           name: authorProfile?.name ?? null,
           avatarUrl: authorProfile ? computePublicUrl(authorProfile.avatarKey, authorProfile.updatedAt) : null,
+          verified: Boolean(authorProfile?.verified),
         },
       };
     });
@@ -363,6 +366,7 @@ export class PostService {
         username: authorProfile?.username || 'unknown',
         name: authorProfile?.name ?? null,
         avatarUrl: authorProfile ? computePublicUrl(authorProfile.avatarKey, authorProfile.updatedAt) : null,
+        verified: Boolean(authorProfile?.verified),
       },
     };
   }
@@ -550,6 +554,7 @@ export class PostService {
         username: authorProfile?.username || 'unknown',
         name: authorProfile?.name ?? null,
         avatarUrl: authorProfile ? computePublicUrl(authorProfile.avatarKey, authorProfile.updatedAt) : null,
+        verified: Boolean(authorProfile?.verified),
       },
     };
   }
