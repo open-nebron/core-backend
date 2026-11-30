@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { authenticateRequest } from '../../auth/hook.js';
 import { getPostsCollection, getProfilesCollection, getReelsCollection } from '../../db/mongo.js';
 import { getBlockedUserIds } from '../social/block-filter.js';
+import { defaultHashtagModerationService } from '../social/hashtags/moderation.service.js';
 import { defaultPostService } from '../social/posts/service.js';
 import { defaultReelsService } from '../reels/reels.service.js';
 import { defaultSocialSearchService } from './meili.service.js';
@@ -37,11 +38,12 @@ export const searchRoutes: FastifyPluginAsync = async (app: FastifyInstance) => 
       const viewerId = request.user.userId;
       const { q, type, limit } = socialSearchQuerySchema.parse(request.query);
 
-      const [blockedIds, bannedProfiles] = await Promise.all([
+      const [blockedIds, bannedProfiles, bannedTags] = await Promise.all([
         getBlockedUserIds(viewerId),
         getProfilesCollection()
           .find({ isBanned: true }, { projection: { userId: 1 } })
           .toArray(),
+        defaultHashtagModerationService.getBannedTagSet(),
       ]);
 
       const excludeAuthorIds = new Set<string>(blockedIds);
@@ -60,7 +62,15 @@ export const searchRoutes: FastifyPluginAsync = async (app: FastifyInstance) => 
           .find({ _id: { $in: oids }, deleted: false })
           .toArray();
         const docMap = new Map(rawDocs.map((d) => [d._id.toString(), d]));
-        const orderedDocs = ids.map((id) => docMap.get(id)).filter((d): d is NonNullable<typeof d> => Boolean(d));
+        const orderedDocs = ids
+          .map((id) => docMap.get(id))
+          .filter((d): d is NonNullable<typeof d> => {
+            if (!d) return false;
+            if (bannedTags.size > 0 && Array.isArray(d.hashtags)) {
+              return !d.hashtags.some((t) => bannedTags.has(t.toLowerCase()));
+            }
+            return true;
+          });
 
         const items = await defaultPostService.formatPostsList(viewerId, orderedDocs, {
           excludeBanned: true,
@@ -80,7 +90,14 @@ export const searchRoutes: FastifyPluginAsync = async (app: FastifyInstance) => 
       const reelMap = new Map(rawReels.map((r) => [r._id.toString(), r]));
       const orderedReels = ids
         .map((id) => reelMap.get(id))
-        .filter((r): r is NonNullable<typeof r> => Boolean(r));
+        .filter((r): r is NonNullable<typeof r> => {
+          if (!r) return false;
+          if (bannedTags.size > 0 && r.caption) {
+            const matches = r.caption.match(/#([a-z0-9_]{1,50})/gi) ?? [];
+            return !matches.some((m) => bannedTags.has(m.slice(1).toLowerCase()));
+          }
+          return true;
+        });
 
       const items = await defaultReelsService.enrichReels(orderedReels, viewerId);
       return reply.status(200).send({ query: q, type, items });

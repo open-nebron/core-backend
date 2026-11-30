@@ -57,6 +57,7 @@ interface UserIdParams {
 interface PaginationQuery {
   limit?: number;
   before?: string;
+  includeFollowedTags?: boolean | string;
 }
 
 export const postRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
@@ -195,6 +196,7 @@ export const postRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
           properties: {
             limit: { type: 'integer', minimum: 1, maximum: 50, default: 20 },
             before: { type: 'string', format: 'date-time' },
+            includeFollowedTags: { type: 'boolean', default: false },
           },
         },
         response: {
@@ -244,10 +246,13 @@ export const postRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
     async (request: FastifyRequest<{ Querystring: PaginationQuery }>, reply: FastifyReply) => {
       const viewerId = request.user.userId;
       const parsedQuery = postsQuerySchema.parse(request.query);
+      const rawInclude = (request.query as PaginationQuery).includeFollowedTags;
+      const includeFollowedTags = rawInclude === true || rawInclude === 'true';
       const res = await defaultPostService.getFeed(
         viewerId,
         parsedQuery.limit ?? 20,
-        parsedQuery.before
+        parsedQuery.before,
+        includeFollowedTags
       );
       return reply.status(200).send(res);
     }
@@ -335,6 +340,7 @@ export const postRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
           properties: {
             limit: { type: 'integer', minimum: 1, maximum: 50, default: 20 },
             before: { type: 'string', format: 'date-time' },
+            includeFollowedTags: { type: 'boolean', default: false },
           },
         },
       },
@@ -586,6 +592,7 @@ export const postRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
           properties: {
             limit: { type: 'integer', minimum: 1, maximum: 50, default: 20 },
             before: { type: 'string', format: 'date-time' },
+            includeFollowedTags: { type: 'boolean', default: false },
           },
         },
       },

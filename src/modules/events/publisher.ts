@@ -15,6 +15,11 @@ import type {
   CoreUserVerified,
   CoreVerificationRejected,
   CoreUserUnverified,
+  CoreHashtagFollowed,
+  CoreHashtagUnfollowed,
+  CoreHashtagBanned,
+  CoreHashtagUnbanned,
+  CoreModerationQueued,
 } from '@nebron/contracts';
 
 export class RedisStreamsEventPublisher {
@@ -91,6 +96,26 @@ export class RedisStreamsEventPublisher {
 
   async publishUserUnverified(payload: CoreUserUnverified): Promise<void> {
     await this.publish('core.user.unverified', payload);
+  }
+
+  async publishHashtagFollowed(payload: CoreHashtagFollowed): Promise<void> {
+    await this.publish('core.hashtag.followed', payload);
+  }
+
+  async publishHashtagUnfollowed(payload: CoreHashtagUnfollowed): Promise<void> {
+    await this.publish('core.hashtag.unfollowed', payload);
+  }
+
+  async publishHashtagBanned(payload: CoreHashtagBanned): Promise<void> {
+    await this.publish('core.hashtag.banned', payload);
+  }
+
+  async publishHashtagUnbanned(payload: CoreHashtagUnbanned): Promise<void> {
+    await this.publish('core.hashtag.unbanned', payload);
+  }
+
+  async publishModerationQueued(payload: CoreModerationQueued): Promise<void> {
+    await this.publish('core.moderation.queued', payload);
   }
 }
 

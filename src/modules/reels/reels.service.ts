@@ -33,6 +33,7 @@ import { getBlockedUserIds, isBlockedPair } from '../social/block-filter.js';
 import { SocialEventPublisher, defaultSocialEventPublisher } from '../social/events.js';
 import { REEL_VIEWS_BUFFER_KEY } from '../../jobs/reel-jobs.js';
 import { defaultSocialSearchService } from '../search/meili.service.js';
+import { HashtagFollowAndModerationService } from '../social/hashtags/moderation.service.js';
 import type { ReelConfirmInput } from './reels.schema.js';
 
 export interface ReelAuthorResponse {
@@ -306,6 +307,11 @@ export class ReelsService {
     }
 
     const caption = input.caption && input.caption.length > 0 ? input.caption : null;
+    const captionHashtags = caption
+      ? Array.from(new Set((caption.match(/#([a-z0-9_]{1,50})/gi) ?? []).map((t) => t.slice(1).toLowerCase())))
+      : [];
+    const modService = new HashtagFollowAndModerationService({ db: this.customDb });
+    await modService.assertDropModeAllowed(captionHashtags);
     const videoUrl = computePublicUrl(input.videoKey);
     if (!videoUrl) {
       throw new BadRequestError('Could not compute public video URL', 'invalid_object_key');
@@ -334,6 +340,14 @@ export class ReelsService {
 
     const res = await this.getReelsCol().insertOne(doc as any);
     const createdDoc: ReelDocument = { _id: res.insertedId, ...doc };
+
+    await modService.enqueueBannedTagContent({
+      type: 'reel',
+      contentId: res.insertedId.toString(),
+      authorId: userId,
+      hashtags: captionHashtags,
+      contentPreview: caption || '',
+    });
 
     await this.publisher.publishReelCreated({
       reelId: res.insertedId.toString(),

@@ -72,6 +72,40 @@ export interface VerificationRequestDocument {
   createdAt: Date;
 }
 
+export interface HashtagFollowDocument {
+  _id?: any;
+  userId: string;
+  tag: string;
+  createdAt: Date;
+}
+
+export interface BannedHashtagDocument {
+  _id?: any;
+  tag: string;
+  bannedBy: string;
+  reason: string;
+  bannedAt: Date;
+}
+
+export type ModerationQueueContentType = 'post' | 'comment' | 'reel';
+export type ModerationQueueStatus = 'pending' | 'approved' | 'removed';
+
+export interface ModerationQueueDocument {
+  _id?: any;
+  type: ModerationQueueContentType;
+  contentId: string;
+  authorId: string;
+  reason: 'banned_hashtag';
+  metadata: {
+    tag: string;
+    contentPreview: string;
+  };
+  status: ModerationQueueStatus;
+  reviewedBy: string | null;
+  reviewedAt: Date | null;
+  createdAt: Date;
+}
+
 export interface PostDocument {
   _id?: any;
   authorId: string;
@@ -870,6 +904,38 @@ export async function initMongoIndexes(database: Db): Promise<void> {
       },
     }
   );
+
+  // B1-2: Hashtag following & moderation
+  const hashtagFollows = database.collection<HashtagFollowDocument>('hashtag_follows');
+  await hashtagFollows.createIndex(
+    { userId: 1, tag: 1 },
+    { unique: true, name: 'idx_hashtag_follows_user_tag_unique' }
+  );
+  await hashtagFollows.createIndex({ tag: 1 }, { name: 'idx_hashtag_follows_tag' });
+  await hashtagFollows.createIndex(
+    { userId: 1, createdAt: -1 },
+    { name: 'idx_hashtag_follows_user_created' }
+  );
+
+  const bannedHashtags = database.collection<BannedHashtagDocument>('banned_hashtags');
+  await bannedHashtags.createIndex(
+    { tag: 1 },
+    { unique: true, name: 'idx_banned_hashtags_tag_unique' }
+  );
+
+  const moderationQueue = database.collection<ModerationQueueDocument>('moderation_queue');
+  await moderationQueue.createIndex(
+    { status: 1, createdAt: -1 },
+    { name: 'idx_moderation_queue_status_created' }
+  );
+  await moderationQueue.createIndex(
+    { type: 1, contentId: 1 },
+    { name: 'idx_moderation_queue_type_content' }
+  );
+  await moderationQueue.createIndex(
+    { authorId: 1, createdAt: -1 },
+    { name: 'idx_moderation_queue_author_created' }
+  );
 }
 
 export function getDb(): Db {
@@ -887,6 +953,24 @@ export function getVerificationRequestsCollection(
   dbInstance?: Db
 ): Collection<VerificationRequestDocument> {
   return (dbInstance ?? getDb()).collection<VerificationRequestDocument>('verification_requests');
+}
+
+export function getHashtagFollowsCollection(
+  dbInstance?: Db
+): Collection<HashtagFollowDocument> {
+  return (dbInstance ?? getDb()).collection<HashtagFollowDocument>('hashtag_follows');
+}
+
+export function getBannedHashtagsCollection(
+  dbInstance?: Db
+): Collection<BannedHashtagDocument> {
+  return (dbInstance ?? getDb()).collection<BannedHashtagDocument>('banned_hashtags');
+}
+
+export function getModerationQueueCollection(
+  dbInstance?: Db
+): Collection<ModerationQueueDocument> {
+  return (dbInstance ?? getDb()).collection<ModerationQueueDocument>('moderation_queue');
 }
 
 export function getMongoClient(): MongoClient {

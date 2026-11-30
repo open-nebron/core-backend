@@ -53,6 +53,8 @@ const envSchema = z
     DECISION_REPORTS_NOTIFY: z.enum(['email', 'dashboard']).default('email'),
     DECISION_COMMENT_THREADING: z.enum(['two-level', 'infinite']).default('two-level'),
     DECISION_ANALYTICS_RETENTION: z.enum(['90d-raw', 'forever']).default('90d-raw'),
+    DECISION_HASHTAG_FOLLOW_CAP: z.coerce.number().int().min(1).default(100),
+    DECISION_BANNED_TAG_HANDLING: z.enum(['queue', 'drop']).default('queue'),
     ADMIN_NOTIFICATION_EMAIL: z.string().default('admin@nebron.com'),
     RESEND_API_KEY: z.string().optional(),
   })

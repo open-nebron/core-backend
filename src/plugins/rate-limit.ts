@@ -275,3 +275,10 @@ export const analyticsPrintTokenRateLimiter = createRedisRateLimiter({
   keyPrefix: 'ratelimit:analytics_print_token',
   keyGenerator: userKeyGen,
 });
+
+export const publicHashtagReadRateLimiter = createRedisRateLimiter({
+  limit: 120,
+  windowSeconds: 60,
+  keyPrefix: 'ratelimit:hashtag_public_read',
+  keyGenerator: (req) => req.ip || (req.headers['x-forwarded-for'] as string) || 'unknown',
+});

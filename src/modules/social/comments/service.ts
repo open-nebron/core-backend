@@ -35,6 +35,7 @@ import {
 import { computePublicUrl } from '../../../lib/r2.js';
 import { sanitizePostBody, validateCommentEmoji } from '../validate.js';
 import { resolveAndRecordTokens, emitTokenEvents } from '../tokens.js';
+import { HashtagFollowAndModerationService } from '../hashtags/moderation.service.js';
 
 export interface CommentAuthor {
   userId: string;
@@ -325,6 +326,11 @@ export class CommentService {
       emitEvents: false,
     });
 
+    const modService = new HashtagFollowAndModerationService({
+      db: this.customDb,
+    });
+    await modService.assertDropModeAllowed(hashtags);
+
     const now = new Date();
     let createdComment!: CommentDocument;
 
@@ -381,6 +387,13 @@ export class CommentService {
     );
 
     const targetIdString = target.targetId.toString();
+    await modService.enqueueBannedTagContent({
+      type: 'comment',
+      contentId: createdComment._id.toString(),
+      authorId: viewerId,
+      hashtags,
+      contentPreview: body,
+    });
     await emitTokenEvents({
       mentions,
       hashtags,
@@ -1003,6 +1016,11 @@ export class CommentService {
       db: this.customDb,
       emitEvents: false,
     });
+
+    const modService = new HashtagFollowAndModerationService({
+      db: this.customDb,
+    });
+    await modService.assertDropModeAllowed(hashtags);
 
     const now = new Date();
     const updated = await this.repo.editCommentBody(commentId, body, now, mentions, hashtags);

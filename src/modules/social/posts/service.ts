@@ -29,6 +29,8 @@ import { env } from '../../../config/env.js';
 import { sanitizePostBody } from '../validate.js';
 import { resolveAndRecordTokens, emitTokenEvents } from '../tokens.js';
 import { defaultSocialSearchService } from '../../search/meili.service.js';
+import { HashtagFollowAndModerationService } from '../hashtags/moderation.service.js';
+import { getHashtagFollowsCollection, getPostsCollection } from '../../../db/mongo.js';
 
 export interface AuthorSummary {
   userId: string;
@@ -166,6 +168,11 @@ export class PostService {
       emitEvents: false,
     });
 
+    const modService = new HashtagFollowAndModerationService({
+      db: this.customDb,
+    });
+    await modService.assertDropModeAllowed(hashtags);
+
     const now = new Date();
     let createdPost: any;
 
@@ -192,6 +199,13 @@ export class PostService {
     });
 
     const postIdStr = createdPost._id.toString();
+    await modService.enqueueBannedTagContent({
+      type: 'post',
+      contentId: postIdStr,
+      authorId,
+      hashtags,
+      contentPreview: body,
+    });
     await this.publisher.publishPostCreated({
       postId: postIdStr,
       authorId,
@@ -420,23 +434,57 @@ export class PostService {
   async getFeed(
     viewerId: string,
     limit: number = 20,
-    before?: string
+    before?: string,
+    includeFollowedTags: boolean = false
   ): Promise<{ data: PostResponse[]; hasMore: boolean }> {
     const followingIds = await this.followRepo.getAllFollowingIds(viewerId);
-    if (!followingIds || followingIds.length === 0) {
-      return { data: [], hasMore: false };
-    }
-
-    const blockedIds = await getBlockedUserIds(viewerId, followingIds, this.customDb);
-    const allowedIds = followingIds.filter((id) => !blockedIds.has(id));
-    if (allowedIds.length === 0) {
-      return { data: [], hasMore: false };
-    }
-
+    const allBlockedIds = await getBlockedUserIds(viewerId, undefined, this.customDb);
+    const allowedIds = (followingIds || []).filter((id) => !allBlockedIds.has(id));
     const beforeDate = before ? new Date(before) : undefined;
-    const rawPosts = await this.repo.getFeedPosts(allowedIds, limit + 1, beforeDate);
-    const hasMore = rawPosts.length > limit;
-    const posts = hasMore ? rawPosts.slice(0, limit) : rawPosts;
+
+    const rawFollowPosts =
+      allowedIds.length > 0
+        ? await this.repo.getFeedPosts(allowedIds, limit + 1, beforeDate)
+        : [];
+
+    let combined = rawFollowPosts;
+    if (includeFollowedTags) {
+      const modService = new HashtagFollowAndModerationService({ db: this.customDb });
+      const [tagFollows, bannedSet] = await Promise.all([
+        getHashtagFollowsCollection(this.customDb).find({ userId: viewerId }).toArray(),
+        modService.getBannedTagSet(),
+      ]);
+      const activeTags = tagFollows.map((f) => f.tag).filter((t) => !bannedSet.has(t));
+      if (activeTags.length > 0) {
+        const tagFilter: Record<string, any> = {
+          deleted: false,
+          hashtags:
+            bannedSet.size > 0
+              ? { $in: activeTags, $nin: Array.from(bannedSet) }
+              : { $in: activeTags },
+          authorId: { $nin: [viewerId, ...Array.from(allBlockedIds)] },
+        };
+        if (beforeDate) {
+          tagFilter.createdAt = { $lt: beforeDate };
+        }
+        const tagPosts = await getPostsCollection(this.customDb)
+          .find(tagFilter)
+          .sort({ createdAt: -1, _id: -1 })
+          .limit(limit + 1)
+          .toArray();
+
+        const seen = new Map<string, (typeof rawFollowPosts)[0]>();
+        for (const p of [...rawFollowPosts, ...tagPosts]) {
+          seen.set(p._id.toString(), p);
+        }
+        combined = Array.from(seen.values()).sort(
+          (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+        );
+      }
+    }
+
+    const hasMore = combined.length > limit;
+    const posts = hasMore ? combined.slice(0, limit) : combined;
 
     if (posts.length === 0) {
       return { data: [], hasMore: false };
@@ -640,9 +688,18 @@ export class PostService {
     viewerId: string,
     limit: number = 10
   ): Promise<TrendingHashtagItem[]> {
-    const blockedIds = await getBlockedUserIds(viewerId, undefined, this.customDb);
+    const modService = new HashtagFollowAndModerationService({ db: this.customDb });
+    const [blockedIds, bannedSet] = await Promise.all([
+      getBlockedUserIds(viewerId, undefined, this.customDb),
+      modService.getBannedTagSet(),
+    ]);
     const sevenDaysAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
-    return this.repo.getTrendingHashtags(sevenDaysAgo, limit, Array.from(blockedIds));
+    const raw = await this.repo.getTrendingHashtags(
+      sevenDaysAgo,
+      limit + bannedSet.size,
+      Array.from(blockedIds)
+    );
+    return raw.filter((item) => !bannedSet.has(item.tag.toLowerCase())).slice(0, limit);
   }
 }
 
