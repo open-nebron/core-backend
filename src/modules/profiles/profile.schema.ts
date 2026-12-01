@@ -96,6 +96,7 @@ export const patchMeSchema = z
       .optional(),
     theme: z.enum(['light', 'dark', 'system']).optional(),
     messageRequestPolicy: z.enum(['everyone', 'known', 'nobody']).optional(),
+    isPrivate: z.boolean().optional(),
   })
   .strict()
   .refine(
@@ -106,10 +107,11 @@ export const patchMeSchema = z
       data.bio !== undefined ||
       data.language !== undefined ||
       data.theme !== undefined ||
-      data.messageRequestPolicy !== undefined,
+      data.messageRequestPolicy !== undefined ||
+      data.isPrivate !== undefined,
     {
       message:
-        'At least one field (name, dateOfBirth, about, bio, language, theme, messageRequestPolicy) must be provided',
+        'At least one field (name, dateOfBirth, about, bio, language, theme, messageRequestPolicy, isPrivate) must be provided',
     }
   );
 

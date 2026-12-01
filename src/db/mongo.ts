@@ -45,8 +45,20 @@ export interface ProfileDocument {
   verifiedAt?: Date | null;
   verifiedBy?: string | null;
   verificationCategory?: string | null;
+  isPrivate?: boolean;
   createdAt: Date;
   updatedAt: Date;
+}
+
+export type FollowRequestStatus = 'pending' | 'accepted' | 'cancelled';
+
+export interface FollowRequestDocument {
+  _id?: any;
+  requesterId: string;
+  targetId: string;
+  status: FollowRequestStatus;
+  createdAt: Date;
+  reviewedAt: Date | null;
 }
 
 export type VerificationCategory =
@@ -936,6 +948,26 @@ export async function initMongoIndexes(database: Db): Promise<void> {
     { authorId: 1, createdAt: -1 },
     { name: 'idx_moderation_queue_author_created' }
   );
+
+  // B2-1: Private accounts & follow requests
+  await database.collection<ProfileDocument>('profiles').updateMany(
+    { isPrivate: { $exists: false } },
+    { $set: { isPrivate: false } }
+  );
+
+  const followRequests = database.collection<FollowRequestDocument>('follow_requests');
+  await followRequests.createIndex(
+    { requesterId: 1, targetId: 1 },
+    { unique: true, name: 'idx_follow_requests_pair_unique' }
+  );
+  await followRequests.createIndex(
+    { targetId: 1, status: 1, createdAt: -1 },
+    { name: 'idx_follow_requests_target_status_created' }
+  );
+  await followRequests.createIndex(
+    { requesterId: 1, status: 1, createdAt: -1 },
+    { name: 'idx_follow_requests_requester_status_created' }
+  );
 }
 
 export function getDb(): Db {
@@ -971,6 +1003,12 @@ export function getModerationQueueCollection(
   dbInstance?: Db
 ): Collection<ModerationQueueDocument> {
   return (dbInstance ?? getDb()).collection<ModerationQueueDocument>('moderation_queue');
+}
+
+export function getFollowRequestsCollection(
+  dbInstance?: Db
+): Collection<FollowRequestDocument> {
+  return (dbInstance ?? getDb()).collection<FollowRequestDocument>('follow_requests');
 }
 
 export function getMongoClient(): MongoClient {

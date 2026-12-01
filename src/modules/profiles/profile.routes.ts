@@ -180,6 +180,7 @@ export const profileRoutes: FastifyPluginAsync = async (app: FastifyInstance) =>
             language: { type: 'string' },
             theme: { type: 'string', enum: ['light', 'dark', 'system'] },
             messageRequestPolicy: { type: 'string', enum: ['everyone', 'known', 'nobody'] },
+            isPrivate: { type: 'boolean' },
           },
           additionalProperties: false,
         },

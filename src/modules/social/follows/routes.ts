@@ -8,6 +8,10 @@ import {
 import { defaultFollowService } from './service.js';
 import { capture } from '../../../lib/analytics.js';
 import { parseFollowSource } from '../../analytics/analytics.schema.js';
+import {
+  followStatusRateLimiter,
+  followRequestsListRateLimiter,
+} from '../../../plugins/rate-limit.js';
 
 interface UserIdParams {
   userId: string;
@@ -44,13 +48,126 @@ export const followRoutes: FastifyPluginAsync = async (app: FastifyInstance) => 
     }
   );
 
+  // 1b. GET /users/me/follow-requests?limit=30&before=<ISO>
+  app.get<{ Querystring: PaginationQuery }>(
+    '/users/me/follow-requests',
+    {
+      preHandler: [authenticateRequest, followRequestsListRateLimiter],
+      schema: {
+        description: 'List pending incoming follow requests for current user',
+        tags: ['Social - Follows'],
+        querystring: {
+          type: 'object',
+          properties: {
+            limit: { type: 'integer', minimum: 1, maximum: 50, default: 30 },
+            before: { type: 'string' },
+          },
+        },
+      },
+    },
+    async (request: FastifyRequest<{ Querystring: PaginationQuery }>, reply: FastifyReply) => {
+      const viewerId = request.user.userId;
+      const parsed = followersQuerySchema.parse(request.query);
+      const res = await defaultFollowService.listIncomingRequests(viewerId, parsed.limit, parsed.before);
+      return reply.status(200).send(res);
+    }
+  );
+
+  // 1c. GET /users/me/follow-requests/sent?limit=30&before=<ISO>
+  app.get<{ Querystring: PaginationQuery }>(
+    '/users/me/follow-requests/sent',
+    {
+      preHandler: [authenticateRequest, followRequestsListRateLimiter],
+      schema: {
+        description: 'List pending outgoing follow requests sent by current user',
+        tags: ['Social - Follows'],
+        querystring: {
+          type: 'object',
+          properties: {
+            limit: { type: 'integer', minimum: 1, maximum: 50, default: 30 },
+            before: { type: 'string' },
+          },
+        },
+      },
+    },
+    async (request: FastifyRequest<{ Querystring: PaginationQuery }>, reply: FastifyReply) => {
+      const viewerId = request.user.userId;
+      const parsed = followersQuerySchema.parse(request.query);
+      const res = await defaultFollowService.listOutgoingRequests(viewerId, parsed.limit, parsed.before);
+      return reply.status(200).send(res);
+    }
+  );
+
+  // 1d. POST /users/me/follow-requests/:id/approve
+  app.post<{ Params: { id: string } }>(
+    '/users/me/follow-requests/:id/approve',
+    {
+      preHandler: [authenticateRequest],
+      schema: {
+        description: 'Approve a pending incoming follow request',
+        tags: ['Social - Follows'],
+        params: {
+          type: 'object',
+          properties: { id: { type: 'string', minLength: 1 } },
+          required: ['id'],
+        },
+      },
+    },
+    async (request: FastifyRequest<{ Params: { id: string } }>, reply: FastifyReply) => {
+      await defaultFollowService.approveFollowRequest(request.user.userId, request.params.id);
+      return reply.status(204).send();
+    }
+  );
+
+  // 1e. POST /users/me/follow-requests/:id/cancel
+  app.post<{ Params: { id: string } }>(
+    '/users/me/follow-requests/:id/cancel',
+    {
+      preHandler: [authenticateRequest],
+      schema: {
+        description: 'Silently cancel/deny a pending incoming follow request',
+        tags: ['Social - Follows'],
+        params: {
+          type: 'object',
+          properties: { id: { type: 'string', minLength: 1 } },
+          required: ['id'],
+        },
+      },
+    },
+    async (request: FastifyRequest<{ Params: { id: string } }>, reply: FastifyReply) => {
+      await defaultFollowService.cancelFollowRequest(request.user.userId, request.params.id);
+      return reply.status(204).send();
+    }
+  );
+
+  // 1f. DELETE /users/me/follow-requests/:id
+  app.delete<{ Params: { id: string } }>(
+    '/users/me/follow-requests/:id',
+    {
+      preHandler: [authenticateRequest],
+      schema: {
+        description: 'Withdraw own pending outgoing follow request',
+        tags: ['Social - Follows'],
+        params: {
+          type: 'object',
+          properties: { id: { type: 'string', minLength: 1 } },
+          required: ['id'],
+        },
+      },
+    },
+    async (request: FastifyRequest<{ Params: { id: string } }>, reply: FastifyReply) => {
+      await defaultFollowService.withdrawFollowRequest(request.user.userId, request.params.id);
+      return reply.status(204).send();
+    }
+  );
+
   // 2. POST /users/:userId/follow
   app.post<{ Params: UserIdParams }>(
     '/users/:userId/follow',
     {
       preHandler: [authenticateRequest],
       schema: {
-        description: 'Follow a user',
+        description: 'Follow a user (or send follow request if target is private)',
         tags: ['Social - Follows'],
         params: {
           type: 'object',
@@ -60,6 +177,14 @@ export const followRoutes: FastifyPluginAsync = async (app: FastifyInstance) => 
           required: ['userId'],
         },
         response: {
+          200: {
+            type: 'object',
+            properties: {
+              status: { type: 'string', enum: ['requested'] },
+              requestId: { type: 'string' },
+            },
+            required: ['status', 'requestId'],
+          },
           204: {
             type: 'null',
             description: 'Successfully followed or already following',
@@ -73,9 +198,37 @@ export const followRoutes: FastifyPluginAsync = async (app: FastifyInstance) => 
       const targetUserId = request.params.userId;
       const followSource = parseFollowSource(request.headers['x-follow-source']);
 
-      await defaultFollowService.followUser(viewerId, targetUserId, followSource);
+      const result = await defaultFollowService.followUser(viewerId, targetUserId, followSource);
+      if (result.status === 'requested') {
+        return reply.status(200).send({ status: 'requested', requestId: result.requestId });
+      }
       capture(viewerId, 'user_followed', { targetUserId, source: followSource });
       return reply.status(204).send();
+    }
+  );
+
+  // 2b. GET /users/:userId/follow-status
+  app.get<{ Params: UserIdParams }>(
+    '/users/:userId/follow-status',
+    {
+      preHandler: [authenticateRequest, followStatusRateLimiter],
+      schema: {
+        description: 'Get follow and pending request status between viewer and target user',
+        tags: ['Social - Follows'],
+        params: {
+          type: 'object',
+          properties: { userId: { type: 'string', minLength: 1 } },
+          required: ['userId'],
+        },
+      },
+    },
+    async (request: FastifyRequest<{ Params: UserIdParams }>, reply: FastifyReply) => {
+      userIdParamSchema.parse(request.params);
+      const status = await defaultFollowService.getFollowStatus(
+        request.user.userId,
+        request.params.userId
+      );
+      return reply.status(200).send(status);
     }
   );
 

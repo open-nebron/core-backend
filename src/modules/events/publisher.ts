@@ -20,6 +20,8 @@ import type {
   CoreHashtagBanned,
   CoreHashtagUnbanned,
   CoreModerationQueued,
+  CoreUserPrivacyChanged,
+  CoreFollowRequestEventPayload,
 } from '@nebron/contracts';
 
 export class RedisStreamsEventPublisher {
@@ -116,6 +118,34 @@ export class RedisStreamsEventPublisher {
 
   async publishModerationQueued(payload: CoreModerationQueued): Promise<void> {
     await this.publish('core.moderation.queued', payload);
+  }
+
+  async publishUserPrivacyChanged(payload: CoreUserPrivacyChanged): Promise<void> {
+    await this.publish('core.user.privacy_changed', payload);
+  }
+
+  async publishFollowRequestCreated(payload: CoreFollowRequestEventPayload): Promise<void> {
+    await this.publish('core.follow_request.created', payload);
+  }
+
+  async publishFollowRequestApproved(payload: CoreFollowRequestEventPayload): Promise<void> {
+    await this.publish('core.follow_request.approved', payload);
+  }
+
+  async publishFollowRequestCancelled(payload: CoreFollowRequestEventPayload): Promise<void> {
+    await this.publish('core.follow_request.cancelled', payload);
+  }
+
+  async publishFollowRequestWithdrawn(payload: CoreFollowRequestEventPayload): Promise<void> {
+    await this.publish('core.follow_request.withdrawn', payload);
+  }
+
+  async publishToUserWs(userId: string, event: { type: string; payload: unknown }): Promise<void> {
+    try {
+      await this.redis.publish(`ws:user:${userId}`, JSON.stringify(event));
+    } catch {
+      // Best-effort WS delivery
+    }
   }
 }
 

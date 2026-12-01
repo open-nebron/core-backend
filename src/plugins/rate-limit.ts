@@ -289,3 +289,17 @@ export const internalResolveUsernamesRateLimiter = createRedisRateLimiter({
   keyPrefix: 'ratelimit:internal_resolve_usernames',
   keyGenerator: (req) => String(req.headers['x-internal-token'] || req.ip || 'internal'),
 });
+
+export const followStatusRateLimiter = createRedisRateLimiter({
+  limit: 60,
+  windowSeconds: 60,
+  keyPrefix: 'ratelimit:follow_status',
+  keyGenerator: userKeyGen,
+});
+
+export const followRequestsListRateLimiter = createRedisRateLimiter({
+  limit: 120,
+  windowSeconds: 60,
+  keyPrefix: 'ratelimit:follow_requests_list',
+  keyGenerator: userKeyGen,
+});

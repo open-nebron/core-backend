@@ -12,6 +12,8 @@ import { generateUniqueUsername } from './username.generator.js';
 import { BadRequestError, ConflictError, NotFoundError } from '../../utils/errors.js';
 import { computePublicUrl, deleteObject, type MediaKind } from '../../lib/r2.js';
 import { env } from '../../config/env.js';
+import { defaultEventPublisher } from '../events/publisher.js';
+import { defaultFollowService } from '../social/follows/service.js';
 
 export interface ProfileResponse {
   userId: string;
@@ -31,6 +33,7 @@ export interface ProfileResponse {
   verified: boolean;
   verifiedAt?: string | null;
   verificationCategory?: string | null;
+  isPrivate: boolean;
   createdAt: string;
   updatedAt?: string;
 }
@@ -61,6 +64,7 @@ export function formatProfileResponse(doc: ProfileDocument): ProfileResponse {
     verified: Boolean(doc.verified),
     verifiedAt: doc.verifiedAt ? doc.verifiedAt.toISOString() : null,
     verificationCategory: doc.verificationCategory ?? null,
+    isPrivate: Boolean(doc.isPrivate),
     createdAt: doc.createdAt.toISOString(),
     updatedAt: doc.updatedAt ? doc.updatedAt.toISOString() : undefined,
   };
@@ -96,12 +100,19 @@ export class ProfileService {
       language?: string;
       theme?: UserTheme;
       messageRequestPolicy?: MessageRequestPolicy;
+      isPrivate?: boolean;
     }
   ): Promise<ProfileDocument> {
     const collection = getProfilesCollection();
+    const existing = await collection.findOne({ userId });
+    if (!existing) {
+      throw new NotFoundError('Profile not found', 'profile_not_found');
+    }
 
+    const wasPrivate = Boolean(existing.isPrivate);
+    const now = new Date();
     const updateFields: Partial<ProfileDocument> = {
-      updatedAt: new Date(),
+      updatedAt: now,
     };
 
     if (data.name !== undefined) updateFields.name = data.name;
@@ -111,6 +122,7 @@ export class ProfileService {
     if (data.language !== undefined) updateFields.language = data.language;
     if (data.theme !== undefined) updateFields.theme = data.theme;
     if (data.messageRequestPolicy !== undefined) updateFields.messageRequestPolicy = data.messageRequestPolicy;
+    if (data.isPrivate !== undefined) updateFields.isPrivate = data.isPrivate;
 
     const result = await collection.findOneAndUpdate(
       { userId },
@@ -120,6 +132,17 @@ export class ProfileService {
 
     if (!result) {
       throw new NotFoundError('Profile not found', 'profile_not_found');
+    }
+
+    if (data.isPrivate !== undefined && data.isPrivate !== wasPrivate) {
+      if (wasPrivate && !data.isPrivate) {
+        await defaultFollowService.acceptAllPendingForUser(userId);
+      }
+      await defaultEventPublisher.publishUserPrivacyChanged({
+        userId,
+        isPrivate: data.isPrivate,
+        at: now.toISOString(),
+      });
     }
 
     return result;
