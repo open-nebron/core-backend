@@ -22,6 +22,7 @@ import { adminAnalyticsRoutes } from './modules/admin-analytics/admin-analytics.
 import { exploreRoutes } from './modules/explore/explore.routes.js';
 import { searchRoutes } from './modules/search/index.js';
 import { verificationRoutes } from './modules/verification/verification.routes.js';
+import { internalRoutes } from './modules/internal/internal.routes.js';
 
 export async function buildApp(): Promise<FastifyInstance> {
   const isDev = env.NODE_ENV === 'development';
@@ -102,6 +103,7 @@ export async function buildApp(): Promise<FastifyInstance> {
   await app.register(exploreRoutes);
   await app.register(searchRoutes);
   await app.register(verificationRoutes);
+  await app.register(internalRoutes);
 
   return app;
 }

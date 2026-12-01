@@ -1,0 +1,239 @@
+import type { FastifyInstance, FastifyPluginAsync, FastifyRequest } from 'fastify';
+import { z } from 'zod';
+import { env } from '../../config/env.js';
+import { createRedisRateLimiter } from '../../plugins/rate-limit.js';
+import { InvalidInternalTokenError } from '../../utils/errors.js';
+import { InternalService, defaultInternalService } from './internal.service.js';
+
+function assertInternalToken(request: FastifyRequest): void {
+  const tokenHeader =
+    (request.headers['x-internal-token'] as string | undefined) ||
+    (request.headers.authorization?.startsWith('Bearer ')
+      ? request.headers.authorization.slice('Bearer '.length).trim()
+      : undefined);
+
+  if (!tokenHeader || tokenHeader !== env.INTERNAL_TOKEN) {
+    throw new InvalidInternalTokenError();
+  }
+}
+
+const internalRateLimiter = createRedisRateLimiter({
+  limit: 600,
+  windowSeconds: 60,
+  keyPrefix: 'ratelimit:internal_api',
+  keyGenerator: (req) =>
+    (req.headers['x-internal-token'] as string | undefined) || req.ip || 'internal',
+});
+
+const followingIdsSchema = z.object({
+  userId: z.string().min(1),
+  limit: z.coerce.number().int().min(1).max(5000).default(1000),
+});
+
+const blockedIdsSchema = z.object({
+  userId: z.string().min(1),
+  limit: z.coerce.number().int().min(1).max(5000).default(500),
+});
+
+const contentBatchSchema = z.object({
+  postIds: z.array(z.string()).max(500).default([]),
+  reelIds: z.array(z.string()).max(500).default([]),
+  viewerId: z.string().optional(),
+});
+
+const usersBatchSchema = z.object({
+  userIds: z.array(z.string()).max(500),
+});
+
+const viewableContentSchema = z.object({
+  userId: z.string().min(1),
+});
+
+const trendingSchema = z.object({
+  limit: z.coerce.number().int().min(1).max(100).default(50),
+  excludeAuthorIds: z.array(z.string()).default([]),
+  viewerId: z.string().optional(),
+});
+
+const recentImpressionsSchema = z.object({
+  userId: z.string().min(1),
+  sinceDays: z.coerce.number().int().min(1).max(90).default(7),
+});
+
+const contentByAuthorsSchema = z.object({
+  authorIds: z.array(z.string()).max(1000),
+  sinceDays: z.coerce.number().int().min(1).max(90).default(14),
+  limit: z.coerce.number().int().min(1).max(300).default(100),
+  viewerId: z.string().optional(),
+});
+
+const discoverySchema = z.object({
+  excludeAuthorIds: z.array(z.string()).default([]),
+  limit: z.coerce.number().int().min(1).max(200).default(50),
+  viewerId: z.string().optional(),
+});
+
+const recentlyGainedFollowersSchema = z.object({
+  sinceDays: z.coerce.number().int().min(1).max(30).default(7),
+  excludeUserIds: z.array(z.string()).default([]),
+  limit: z.coerce.number().int().min(1).max(100).default(50),
+});
+
+export function createInternalRoutes(service: InternalService = defaultInternalService): FastifyPluginAsync {
+  return async (app: FastifyInstance) => {
+    app.addHook('preHandler', async (request, reply) => {
+      assertInternalToken(request);
+      await internalRateLimiter(request, reply);
+    });
+
+    app.post(
+      '/internal/users/following-ids',
+      {
+        schema: {
+          description: 'List user IDs followed by the target user',
+          tags: ['Internal'],
+        },
+      },
+      async (request) => {
+        const body = followingIdsSchema.parse(request.body ?? {});
+        const followingIds = await service.getFollowingIds(body.userId, body.limit);
+        return { followingIds };
+      }
+    );
+
+    app.post(
+      '/internal/users/blocked-ids',
+      {
+        schema: {
+          description: 'Union of users blocked by or blocking the target user',
+          tags: ['Internal'],
+        },
+      },
+      async (request) => {
+        const body = blockedIdsSchema.parse(request.body ?? {});
+        const blockedIds = await service.getBlockedIds(body.userId, body.limit);
+        return { blockedIds };
+      }
+    );
+
+    app.post(
+      '/internal/content/batch',
+      {
+        schema: {
+          description: 'Batch fetch posts and reels with author privacy metadata',
+          tags: ['Internal'],
+        },
+      },
+      async (request) => {
+        const body = contentBatchSchema.parse(request.body ?? {});
+        return service.getContentBatch(body.postIds, body.reelIds, body.viewerId);
+      }
+    );
+
+    app.post(
+      '/internal/users/batch',
+      {
+        schema: {
+          description: 'Batch fetch user profile summaries for suggestions enrichment',
+          tags: ['Internal'],
+        },
+      },
+      async (request) => {
+        const body = usersBatchSchema.parse(request.body ?? {});
+        const users = await service.getUsersBatch(body.userIds);
+        return { users };
+      }
+    );
+
+    app.post(
+      '/internal/users/viewable-content',
+      {
+        schema: {
+          description: 'Resolve author IDs whose private content is viewable by userId',
+          tags: ['Internal'],
+        },
+      },
+      async (request) => {
+        const body = viewableContentSchema.parse(request.body ?? {});
+        const viewableAuthorIds = await service.getViewableContentAuthors(body.userId);
+        return { viewableAuthorIds };
+      }
+    );
+
+    app.post(
+      '/internal/trending',
+      {
+        schema: {
+          description: 'Fetch trending public posts and reels for recommendations fallback and blend',
+          tags: ['Internal'],
+        },
+      },
+      async (request) => {
+        const body = trendingSchema.parse(request.body ?? {});
+        return service.getTrending(body.limit, body.excludeAuthorIds, body.viewerId);
+      }
+    );
+
+    app.post(
+      '/internal/analytics/recent-impressions',
+      {
+        schema: {
+          description: 'Fetch postIds and reelIds already seen by a user within sinceDays',
+          tags: ['Internal'],
+        },
+      },
+      async (request) => {
+        const body = recentImpressionsSchema.parse(request.body ?? {});
+        return service.getRecentImpressions(body.userId, body.sinceDays);
+      }
+    );
+
+    app.post(
+      '/internal/content/by-authors',
+      {
+        schema: {
+          description: 'Batch fetch recent posts and reels authored by a list of userIds',
+          tags: ['Internal'],
+        },
+      },
+      async (request) => {
+        const body = contentByAuthorsSchema.parse(request.body ?? {});
+        return service.getContentByAuthors(body.authorIds, body.sinceDays, body.limit, body.viewerId);
+      }
+    );
+
+    app.post(
+      '/internal/content/discovery',
+      {
+        schema: {
+          description: 'Sample random public posts and reels for discovery blend',
+          tags: ['Internal'],
+        },
+      },
+      async (request) => {
+        const body = discoverySchema.parse(request.body ?? {});
+        return service.getPublicDiscoveryContent(body.excludeAuthorIds, body.limit, body.viewerId);
+      }
+    );
+
+    app.post(
+      '/internal/users/recently-gained-followers',
+      {
+        schema: {
+          description: 'List public users who gained the most followers in recent days',
+          tags: ['Internal'],
+        },
+      },
+      async (request) => {
+        const body = recentlyGainedFollowersSchema.parse(request.body ?? {});
+        return service.getRecentlyGainedFollowers(
+          body.sinceDays,
+          body.excludeUserIds,
+          body.limit
+        );
+      }
+    );
+  };
+}
+
+export const internalRoutes = createInternalRoutes();
