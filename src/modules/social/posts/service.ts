@@ -10,6 +10,10 @@ import {
 } from '../events.js';
 import { getBlockedUserIds, isBlockedPair } from '../block-filter.js';
 import {
+  assertCanViewPrivateContent,
+  getVisibleAuthorIds,
+} from '../../privacy/visibility.js';
+import {
   getProfilesCollection,
   getDb,
   getMongoClient,
@@ -334,6 +338,7 @@ export class PostService {
     if (isBlocked) {
       throw new BlockedError();
     }
+    await assertCanViewPrivateContent(viewerId, targetUserId, undefined, this.customDb);
 
     const beforeDate = before ? new Date(before) : undefined;
     const posts = await this.repo.getUserPosts(targetUserId, limit, beforeDate);
@@ -352,6 +357,7 @@ export class PostService {
     if (isBlocked) {
       throw new BlockedError();
     }
+    await assertCanViewPrivateContent(viewerId, post.authorId, undefined, this.customDb);
 
     const [liked, saved, authorProfile, commentsPreview] = await Promise.all([
       this.likeRepo.findLike(postId, viewerId),
@@ -613,9 +619,15 @@ export class PostService {
     if (candidatePosts.length === 0) return [];
 
     const authorIds = Array.from(new Set(candidatePosts.map((p) => p.authorId)));
-    const blockedIds = await getBlockedUserIds(viewerId, authorIds, this.customDb);
+    const [blockedIds, privateProfiles] = await Promise.all([
+      getBlockedUserIds(viewerId, authorIds, this.customDb),
+      this.getProfilesCol()
+        .find({ userId: { $in: authorIds }, isPrivate: true }, { projection: { userId: 1 } })
+        .toArray(),
+    ]);
+    const privateIds = new Set(privateProfiles.map((p) => p.userId));
     const allowedPosts = candidatePosts
-      .filter((p) => !blockedIds.has(p.authorId))
+      .filter((p) => !blockedIds.has(p.authorId) && !privateIds.has(p.authorId))
       .slice(0, limit);
 
     return this.formatPostsList(viewerId, allowedPosts);
@@ -668,12 +680,18 @@ export class PostService {
     const beforeDate = before ? new Date(before) : undefined;
 
     const [rawPosts, postCount] = await Promise.all([
-      this.repo.getPostsByHashtag(tag, limit + 1, beforeDate, excluded),
+      this.repo.getPostsByHashtag(tag, limit * 3 + 1, beforeDate, excluded),
       this.repo.countPostsByHashtag(tag, excluded),
     ]);
 
-    const hasMore = rawPosts.length > limit;
-    const posts = hasMore ? rawPosts.slice(0, limit) : rawPosts;
+    const visibleAuthorIds = await getVisibleAuthorIds(
+      viewerId,
+      rawPosts.map((p) => p.authorId),
+      this.customDb
+    );
+    const visiblePosts = rawPosts.filter((p) => visibleAuthorIds.has(p.authorId));
+    const hasMore = visiblePosts.length > limit;
+    const posts = hasMore ? visiblePosts.slice(0, limit) : visiblePosts;
     const data = await this.formatPostsList(viewerId, posts, { excludeBanned: true });
 
     return {

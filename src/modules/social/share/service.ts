@@ -14,6 +14,7 @@ import { SaveRepository, defaultSaveRepository, type SaveContentType } from '../
 import { FollowRepository, defaultFollowRepository } from '../follows/repository.js';
 import { SocialEventPublisher, defaultSocialEventPublisher } from '../events.js';
 import { getBlockedUserIds, isBlockedPair } from '../block-filter.js';
+import { assertCanViewPrivateContent } from '../../privacy/visibility.js';
 import { BlockedError, NotFoundError } from '../../../utils/errors.js';
 
 export interface ShareContentResult {
@@ -94,6 +95,7 @@ export class ShareService {
       if (post.authorId !== viewerId && (await isBlockedPair(viewerId, post.authorId, this.db()))) {
         throw new BlockedError();
       }
+      await assertCanViewPrivateContent(viewerId, post.authorId, undefined, this.db());
       return {
         targetId,
         ownerId: post.authorId,
@@ -115,6 +117,7 @@ export class ShareService {
       if (reel.authorId !== viewerId && (await isBlockedPair(viewerId, reel.authorId, this.db()))) {
         throw new BlockedError();
       }
+      await assertCanViewPrivateContent(viewerId, reel.authorId, undefined, this.db());
       return {
         targetId,
         ownerId: reel.authorId,
@@ -149,6 +152,7 @@ export class ShareService {
       if (reel.authorId !== viewerId && (await isBlockedPair(viewerId, reel.authorId, this.db()))) {
         throw new BlockedError();
       }
+      await assertCanViewPrivateContent(viewerId, reel.authorId, undefined, this.db());
       const rid = comment.reelId.toString();
       return {
         targetId,
@@ -171,6 +175,7 @@ export class ShareService {
       if (post.authorId !== viewerId && (await isBlockedPair(viewerId, post.authorId, this.db()))) {
         throw new BlockedError();
       }
+      await assertCanViewPrivateContent(viewerId, post.authorId, undefined, this.db());
       const pid = comment.postId.toString();
       return {
         targetId,

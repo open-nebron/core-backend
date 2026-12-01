@@ -92,7 +92,7 @@ export class ExploreService {
     const [blockedIds, bannedProfiles] = await Promise.all([
       getBlockedUserIds(viewerId, undefined, database),
       getProfilesCollection(database)
-        .find({ isBanned: true }, { projection: { userId: 1 } })
+        .find({ $or: [{ isBanned: true }, { isPrivate: true }] }, { projection: { userId: 1 } })
         .toArray(),
     ]);
 

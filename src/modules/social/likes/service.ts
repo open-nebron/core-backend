@@ -5,6 +5,7 @@ import {
   defaultSocialEventPublisher,
 } from '../events.js';
 import { getBlockedUserIds, isBlockedPair } from '../block-filter.js';
+import { assertCanViewPrivateContent } from '../../privacy/visibility.js';
 import {
   getPostsCollection,
   getProfilesCollection,
@@ -71,6 +72,7 @@ export class PostLikeService {
     if (isBlocked) {
       throw new BlockedError();
     }
+    await assertCanViewPrivateContent(viewerId, post.authorId, undefined, this.customDb);
 
     let inserted = false;
     await runInTransaction(this.customClient, async (session) => {
@@ -141,6 +143,7 @@ export class PostLikeService {
     if (isBlocked) {
       throw new BlockedError();
     }
+    await assertCanViewPrivateContent(viewerId, post.authorId, undefined, this.customDb);
 
     const beforeDate = before ? new Date(before) : undefined;
     const likes = await this.repo.getPostLikes(postId, limit, beforeDate);

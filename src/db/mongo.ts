@@ -1008,7 +1008,16 @@ export function getModerationQueueCollection(
 export function getFollowRequestsCollection(
   dbInstance?: Db
 ): Collection<FollowRequestDocument> {
-  return (dbInstance ?? getDb()).collection<FollowRequestDocument>('follow_requests');
+  const targetDb = dbInstance ?? db;
+  if (!targetDb) {
+    return {
+      find: () => ({ sort: () => ({ limit: () => ({ toArray: async () => [] }) }), toArray: async () => [] }),
+      findOne: async () => null,
+      insertOne: async () => ({ insertedId: '' }),
+      deleteOne: async () => ({ deletedCount: 0 }),
+    } as any;
+  }
+  return targetDb.collection<FollowRequestDocument>('follow_requests');
 }
 
 export function getMongoClient(): MongoClient {

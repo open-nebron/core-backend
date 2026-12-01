@@ -20,6 +20,7 @@ import { CommentService, defaultCommentService, type CommentResponse } from '../
 import { ReelsService, defaultReelsService, type ReelResponse } from '../../reels/reels.service.js';
 import { SocialEventPublisher, defaultSocialEventPublisher } from '../events.js';
 import { getBlockedUserIds, isBlockedPair } from '../block-filter.js';
+import { assertCanViewPrivateContent } from '../../privacy/visibility.js';
 import { BlockedError, NotFoundError } from '../../../utils/errors.js';
 
 interface ResolvedTargetInfo {
@@ -91,6 +92,7 @@ export class SaveService {
       if (post.authorId !== viewerId && (await isBlockedPair(viewerId, post.authorId, this.db()))) {
         throw new BlockedError();
       }
+      await assertCanViewPrivateContent(viewerId, post.authorId, undefined, this.db());
       return { targetId, authorId: post.authorId };
     }
 
@@ -106,6 +108,7 @@ export class SaveService {
       if (reel.authorId !== viewerId && (await isBlockedPair(viewerId, reel.authorId, this.db()))) {
         throw new BlockedError();
       }
+      await assertCanViewPrivateContent(viewerId, reel.authorId, undefined, this.db());
       return { targetId, authorId: reel.authorId };
     }
 
@@ -134,6 +137,7 @@ export class SaveService {
       if (reel.authorId !== viewerId && (await isBlockedPair(viewerId, reel.authorId, this.db()))) {
         throw new BlockedError();
       }
+      await assertCanViewPrivateContent(viewerId, reel.authorId, undefined, this.db());
       return { targetId, authorId: comment.authorId, reelIdStr: comment.reelId.toString() };
     }
 
@@ -149,6 +153,7 @@ export class SaveService {
       if (post.authorId !== viewerId && (await isBlockedPair(viewerId, post.authorId, this.db()))) {
         throw new BlockedError();
       }
+      await assertCanViewPrivateContent(viewerId, post.authorId, undefined, this.db());
       return { targetId, authorId: comment.authorId, postIdStr: comment.postId.toString() };
     }
 

@@ -2,8 +2,9 @@ import type { FastifyInstance, FastifyPluginAsync, FastifyReply, FastifyRequest 
 import { ObjectId } from 'mongodb';
 import { z } from 'zod';
 import { authenticateRequest } from '../../auth/hook.js';
-import { getPostsCollection, getProfilesCollection, getReelsCollection } from '../../db/mongo.js';
+import { getFollowsCollection, getPostsCollection, getProfilesCollection, getReelsCollection } from '../../db/mongo.js';
 import { getBlockedUserIds } from '../social/block-filter.js';
+import { isViewerAdmin } from '../privacy/visibility.js';
 import { defaultHashtagModerationService } from '../social/hashtags/moderation.service.js';
 import { defaultPostService } from '../social/posts/service.js';
 import { defaultReelsService } from '../reels/reels.service.js';
@@ -38,17 +39,32 @@ export const searchRoutes: FastifyPluginAsync = async (app: FastifyInstance) => 
       const viewerId = request.user.userId;
       const { q, type, limit } = socialSearchQuerySchema.parse(request.query);
 
-      const [blockedIds, bannedProfiles, bannedTags] = await Promise.all([
+      const [blockedIds, bannedProfiles, privateProfiles, viewerFollows, isAdmin, bannedTags] = await Promise.all([
         getBlockedUserIds(viewerId),
         getProfilesCollection()
           .find({ isBanned: true }, { projection: { userId: 1 } })
           .toArray(),
+        getProfilesCollection()
+          .find({ isPrivate: true }, { projection: { userId: 1 } })
+          .toArray(),
+        getFollowsCollection()
+          .find({ followerId: viewerId }, { projection: { followingId: 1 } })
+          .toArray(),
+        isViewerAdmin(viewerId),
         defaultHashtagModerationService.getBannedTagSet(),
       ]);
 
       const excludeAuthorIds = new Set<string>(blockedIds);
       for (const b of bannedProfiles) {
         excludeAuthorIds.add(b.userId);
+      }
+      if (!isAdmin) {
+        const followingSet = new Set(viewerFollows.map((f) => f.followingId));
+        for (const p of privateProfiles) {
+          if (p.userId !== viewerId && !followingSet.has(p.userId)) {
+            excludeAuthorIds.add(p.userId);
+          }
+        }
       }
 
       if (type === 'posts') {

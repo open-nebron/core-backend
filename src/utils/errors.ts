@@ -68,6 +68,12 @@ export class BlockedError extends AppError {
   }
 }
 
+export class PrivateAccountError extends AppError {
+  constructor(message: string = 'This account is private') {
+    super(403, 'private_account', message);
+  }
+}
+
 export class NotPostAuthorError extends AppError {
   constructor(message: string = 'You are not the author of this post') {
     super(403, 'not_post_author', message);
@@ -130,6 +136,9 @@ export function fastifyErrorHandler(
 
   // App-specific operational errors
   if (error instanceof AppError) {
+    if (error instanceof PrivateAccountError) {
+      reply.header('X-Private-Account', '1');
+    }
     return reply.status(error.statusCode).send({
       error: {
         code: error.code,

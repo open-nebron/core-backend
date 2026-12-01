@@ -15,6 +15,7 @@ import {
   defaultSocialEventPublisher,
 } from '../events.js';
 import { getBlockedUserIds, isBlockedPair } from '../block-filter.js';
+import { assertCanViewPrivateContent } from '../../privacy/visibility.js';
 import {
   getProfilesCollection,
   getReelsCollection,
@@ -183,6 +184,7 @@ export class CommentService {
       if (await isBlockedPair(viewerId, post.authorId, this.customDb)) {
         throw new BlockedError();
       }
+      await assertCanViewPrivateContent(viewerId, post.authorId, undefined, this.customDb);
       return { targetType: 'post', targetId: postId, ownerId: post.authorId };
     }
 
@@ -198,6 +200,7 @@ export class CommentService {
     if (await isBlockedPair(viewerId, reel.authorId, this.customDb)) {
       throw new BlockedError();
     }
+    await assertCanViewPrivateContent(viewerId, reel.authorId, undefined, this.customDb);
     return { targetType: 'reel', targetId: reelId, ownerId: reel.authorId };
   }
 

@@ -30,6 +30,7 @@ import {
 import { FollowRepository, defaultFollowRepository } from '../social/follows/repository.js';
 import { SaveRepository, defaultSaveRepository } from '../social/saves/repository.js';
 import { getBlockedUserIds, isBlockedPair } from '../social/block-filter.js';
+import { assertCanViewPrivateContent } from '../privacy/visibility.js';
 import { SocialEventPublisher, defaultSocialEventPublisher } from '../social/events.js';
 import { REEL_VIEWS_BUFFER_KEY } from '../../jobs/reel-jobs.js';
 import { defaultSocialSearchService } from '../search/meili.service.js';
@@ -443,6 +444,7 @@ export class ReelsService {
       if (blocked) {
         throw new BlockedError();
       }
+      await assertCanViewPrivateContent(viewerId, reel.authorId, undefined, this.customDb);
     }
 
     const [enriched] = await this.enrichReels([reel], viewerId);
@@ -461,6 +463,7 @@ export class ReelsService {
       if (blocked) {
         throw new BlockedError();
       }
+      await assertCanViewPrivateContent(viewerId, reel.authorId, undefined, this.customDb);
     }
 
     const redis = this.getRedis();
@@ -486,6 +489,7 @@ export class ReelsService {
       if (blocked) {
         throw new BlockedError();
       }
+      await assertCanViewPrivateContent(viewerId, reel.authorId, undefined, this.customDb);
     }
 
     let inserted = false;
@@ -534,6 +538,7 @@ export class ReelsService {
       if (blocked) {
         throw new BlockedError();
       }
+      await assertCanViewPrivateContent(viewerId, reel.authorId, undefined, this.customDb);
     }
 
     let removed = false;
@@ -583,6 +588,7 @@ export class ReelsService {
       if (blocked) {
         throw new BlockedError();
       }
+      await assertCanViewPrivateContent(viewerId, reel.authorId, undefined, this.customDb);
     }
 
     const filter: Record<string, any> = { reelId };
@@ -661,6 +667,7 @@ export class ReelsService {
       if (blocked) {
         throw new BlockedError();
       }
+      await assertCanViewPrivateContent(viewerId, targetUserId, undefined, this.customDb);
     }
 
     const targetProfile = await this.getProfilesCol().findOne({ userId: targetUserId });

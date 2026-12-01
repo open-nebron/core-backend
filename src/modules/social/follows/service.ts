@@ -24,6 +24,7 @@ import {
   ConflictError,
   ForbiddenError,
 } from '../../../utils/errors.js';
+import { assertCanViewPrivateContent } from '../../privacy/visibility.js';
 import { computePublicUrl } from '../../../lib/r2.js';
 
 export interface UserFollowItem {
@@ -247,6 +248,7 @@ export class FollowService {
     limit: number = 30,
     before?: string
   ): Promise<UserFollowItem[]> {
+    await assertCanViewPrivateContent(viewerId, targetUserId, undefined, this.customDb);
     const beforeDate = before ? new Date(before) : undefined;
     const followDocs = await this.repo.getFollowers(targetUserId, limit, beforeDate);
     if (followDocs.length === 0) return [];
@@ -285,6 +287,7 @@ export class FollowService {
     limit: number = 30,
     before?: string
   ): Promise<UserFollowItem[]> {
+    await assertCanViewPrivateContent(viewerId, targetUserId, undefined, this.customDb);
     const beforeDate = before ? new Date(before) : undefined;
     const followDocs = await this.repo.getFollowing(targetUserId, limit, beforeDate);
     if (followDocs.length === 0) return [];

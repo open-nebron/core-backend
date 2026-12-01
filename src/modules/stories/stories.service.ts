@@ -27,6 +27,7 @@ import {
 } from '../../utils/errors.js';
 import { FollowRepository, defaultFollowRepository } from '../social/follows/repository.js';
 import { getBlockedUserIds, isBlockedPair } from '../social/block-filter.js';
+import { assertCanViewPrivateContent } from '../privacy/visibility.js';
 import { SocialEventPublisher, defaultSocialEventPublisher } from '../social/events.js';
 import type { StoryConfirmInput } from './stories.schema.js';
 
@@ -345,6 +346,7 @@ export class StoriesService {
       if (blocked) {
         throw new BlockedError();
       }
+      await assertCanViewPrivateContent(viewerId, targetUserId, undefined, this.customDb);
     }
 
     const profile = await this.getProfilesCol().findOne({ userId: targetUserId });

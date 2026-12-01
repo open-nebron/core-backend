@@ -17,13 +17,17 @@ import {
   type ProfileDocument,
   DEFAULT_PRIVACY,
 } from '../../db/mongo.js';
-import { NotFoundError, BlockedError, ForbiddenError } from '../../utils/errors.js';
+import { NotFoundError, BlockedError, ForbiddenError, PrivateAccountError } from '../../utils/errors.js';
 import { computePublicUrl } from '../../lib/r2.js';
 import { env } from '../../config/env.js';
 import { getRedisClient } from '../../db/redis.js';
 import { REEL_VIEWS_BUFFER_KEY } from '../../jobs/reel-jobs.js';
 import { getBlockedUserIds, isBlockedPair } from '../social/block-filter.js';
 import { defaultAnalyticsService } from '../analytics/analytics.service.js';
+import {
+  canViewPrivateContent,
+  getViewerRelationToTarget,
+} from '../privacy/visibility.js';
 
 interface SearchUsersQuery {
   q?: string;
@@ -75,6 +79,13 @@ async function computeUserStats(
     const blocked = await isBlockedPair(viewerId, targetUserId);
     if (blocked) {
       throw new BlockedError();
+    }
+  }
+
+  if (!isSelf && doc.isPrivate) {
+    const allowed = await canViewPrivateContent(viewerId, targetUserId);
+    if (!allowed) {
+      throw new PrivateAccountError();
     }
   }
 
@@ -254,6 +265,7 @@ export const userRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
                     name: { type: 'string', nullable: true },
                     avatarUrl: { type: 'string', nullable: true },
                     verified: { type: 'boolean' },
+                    isPrivate: { type: 'boolean' },
                     followerCount: { type: 'integer' },
                     isFollowingViewer: { type: 'boolean' },
                     isFollowedByViewer: { type: 'boolean' },
@@ -337,6 +349,7 @@ export const userRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
         name: doc.name ?? null,
         avatarUrl: computePublicUrl(doc.avatarKey, doc.updatedAt),
         verified: Boolean(doc.verified),
+        isPrivate: Boolean(doc.isPrivate),
         followerCount: doc.followerCount ?? 0,
         isFollowingViewer: followingViewerSet.has(doc.userId),
         isFollowedByViewer: followedByViewerSet.has(doc.userId),
@@ -371,6 +384,7 @@ export const userRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
               avatarUrl: { type: 'string', nullable: true },
               verified: { type: 'boolean' },
               verificationCategory: { type: 'string', nullable: true },
+              isPrivate: { type: 'boolean' },
               bannerUrl: { type: 'string', nullable: true },
               bio: { type: 'string', nullable: true },
               about: { type: 'string', nullable: true },
@@ -379,9 +393,12 @@ export const userRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
               postCount: { type: 'integer' },
               isFollowingViewer: { type: 'boolean' },
               isFollowedByViewer: { type: 'boolean' },
+              isFollowingTarget: { type: 'boolean' },
+              hasPendingRequest: { type: 'boolean' },
+              pendingRequestId: { type: 'string', nullable: true },
               createdAt: { type: 'string' },
             },
-            required: ['userId', 'username', 'createdAt'],
+            required: ['userId', 'username'],
           },
         },
       },
@@ -396,23 +413,32 @@ export const userRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
       }
 
       const viewerId = request.user?.userId;
-      let isFollowingViewer = false;
-      let isFollowedByViewer = false;
-
       if (viewerId) {
         const isBlocked = await isBlockedPair(viewerId, doc.userId);
         if (isBlocked) {
           throw new BlockedError();
         }
+      }
 
-        if (viewerId !== doc.userId) {
-          const [f1, f2] = await Promise.all([
-            getFollowsCollection().findOne({ followerId: doc.userId, followingId: viewerId }),
-            getFollowsCollection().findOne({ followerId: viewerId, followingId: doc.userId }),
-          ]);
-          isFollowingViewer = !!f1;
-          isFollowedByViewer = !!f2;
-        }
+      const relation = await getViewerRelationToTarget(viewerId, doc.userId);
+      const canView = await canViewPrivateContent(viewerId, doc.userId);
+
+      if (doc.isPrivate && !canView) {
+        return reply.status(200).send({
+          userId: doc.userId,
+          username: doc.username,
+          name: doc.name ?? null,
+          avatarUrl: computePublicUrl(doc.avatarKey, doc.updatedAt),
+          verified: Boolean(doc.verified),
+          isPrivate: true,
+          followerCount: doc.followerCount ?? 0,
+          followingCount: doc.followingCount ?? 0,
+          isFollowingViewer: relation.isFollowedBy,
+          isFollowedByViewer: false,
+          isFollowingTarget: false,
+          hasPendingRequest: relation.hasPendingRequest,
+          pendingRequestId: relation.pendingRequestId,
+        });
       }
 
       return reply.status(200).send({
@@ -422,14 +448,18 @@ export const userRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
         avatarUrl: computePublicUrl(doc.avatarKey, doc.updatedAt),
         verified: Boolean(doc.verified),
         verificationCategory: doc.verificationCategory ?? null,
+        isPrivate: Boolean(doc.isPrivate),
         bannerUrl: computePublicUrl(doc.bannerKey, doc.updatedAt),
         bio: doc.bio ?? null,
         about: doc.about ?? null,
         followerCount: doc.followerCount ?? 0,
         followingCount: doc.followingCount ?? 0,
         postCount: doc.postCount ?? 0,
-        isFollowingViewer,
-        isFollowedByViewer,
+        isFollowingViewer: relation.isFollowedBy,
+        isFollowedByViewer: relation.isFollowing,
+        isFollowingTarget: relation.isFollowing,
+        hasPendingRequest: relation.hasPendingRequest,
+        pendingRequestId: relation.pendingRequestId,
         createdAt: doc.createdAt instanceof Date ? doc.createdAt.toISOString() : new Date(doc.createdAt).toISOString(),
       });
     }
@@ -460,6 +490,7 @@ export const userRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
               avatarUrl: { type: 'string', nullable: true },
               verified: { type: 'boolean' },
               verificationCategory: { type: 'string', nullable: true },
+              isPrivate: { type: 'boolean' },
               bannerUrl: { type: 'string', nullable: true },
               bio: { type: 'string', nullable: true },
               about: { type: 'string', nullable: true },
@@ -469,6 +500,9 @@ export const userRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
               postCount: { type: 'integer' },
               isFollowingViewer: { type: 'boolean' },
               isFollowedByViewer: { type: 'boolean' },
+              isFollowingTarget: { type: 'boolean' },
+              hasPendingRequest: { type: 'boolean' },
+              pendingRequestId: { type: 'string', nullable: true },
               online: { type: 'boolean' },
               lastSeenAt: { type: 'string', nullable: true },
               privacy: {
@@ -481,7 +515,7 @@ export const userRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
               },
               createdAt: { type: 'string' },
             },
-            required: ['userId', 'username', 'createdAt'],
+            required: ['userId', 'username'],
           },
         },
       },
@@ -495,10 +529,32 @@ export const userRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
         throw new NotFoundError(`User with ID '${userId}' not found`);
       }
 
-      const isSelf = Boolean(request.user?.userId && request.user.userId === doc.userId);
+      const viewerId = request.user?.userId;
+      const isSelf = Boolean(viewerId && viewerId === doc.userId);
       const isInternal = Boolean(
         request.headers['x-internal-token'] && request.headers['x-internal-token'] === env.INTERNAL_TOKEN
       );
+
+      const relation = await getViewerRelationToTarget(viewerId, doc.userId);
+      const canView = isInternal || (await canViewPrivateContent(viewerId, doc.userId));
+
+      if (doc.isPrivate && !canView) {
+        return reply.status(200).send({
+          userId: doc.userId,
+          username: doc.username,
+          name: doc.name ?? null,
+          avatarUrl: computePublicUrl(doc.avatarKey, doc.updatedAt),
+          verified: Boolean(doc.verified),
+          isPrivate: true,
+          followerCount: doc.followerCount ?? 0,
+          followingCount: doc.followingCount ?? 0,
+          isFollowingViewer: relation.isFollowedBy,
+          isFollowedByViewer: false,
+          isFollowingTarget: false,
+          hasPendingRequest: relation.hasPendingRequest,
+          pendingRequestId: relation.pendingRequestId,
+        });
+      }
 
       const privacy = doc.privacy || DEFAULT_PRIVACY;
 
@@ -531,6 +587,7 @@ export const userRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
         avatarUrl: computePublicUrl(doc.avatarKey, doc.updatedAt),
         verified: Boolean(doc.verified),
         verificationCategory: doc.verificationCategory ?? null,
+        isPrivate: Boolean(doc.isPrivate),
         bannerUrl: computePublicUrl(doc.bannerKey, doc.updatedAt),
         bio: doc.bio ?? null,
         about: doc.about ?? null,
@@ -557,7 +614,6 @@ export const userRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
 
       let isFollowingViewer = false;
       let isFollowedByViewer = false;
-      const viewerId = request.user?.userId;
       if (viewerId && viewerId !== doc.userId) {
         const [f1, f2] = await Promise.all([
           getFollowsCollection().findOne({ followerId: doc.userId, followingId: viewerId }),
@@ -572,6 +628,9 @@ export const userRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
       responseObj.postCount = doc.postCount ?? 0;
       responseObj.isFollowingViewer = isFollowingViewer;
       responseObj.isFollowedByViewer = isFollowedByViewer;
+      responseObj.isFollowingTarget = isFollowedByViewer;
+      responseObj.hasPendingRequest = relation.hasPendingRequest;
+      responseObj.pendingRequestId = relation.pendingRequestId;
 
       if (!isInternal && viewerId && viewerId !== doc.userId) {
         try {
