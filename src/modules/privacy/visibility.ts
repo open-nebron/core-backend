@@ -6,7 +6,24 @@ import {
   getFollowsCollection,
   getProfilesCollection,
 } from '../../db/mongo.js';
+import { getRedisClient } from '../../db/redis.js';
 import { PrivateAccountError } from '../../utils/errors.js';
+
+export async function invalidateChatPermCache(userId: string): Promise<void> {
+  try {
+    const redis = getRedisClient();
+    const [k1, k2] = await Promise.all([
+      redis.keys(`chat-perm:*:${userId}`),
+      redis.keys(`chat-perm:${userId}:*`),
+    ]);
+    const all = Array.from(new Set([...k1, ...k2]));
+    if (all.length > 0) {
+      await redis.del(...all);
+    }
+  } catch {
+    // Best-effort cache invalidation
+  }
+}
 
 export interface ViewerTargetRelation {
   isSelf: boolean;

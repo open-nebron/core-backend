@@ -24,7 +24,7 @@ import {
   ConflictError,
   ForbiddenError,
 } from '../../../utils/errors.js';
-import { assertCanViewPrivateContent } from '../../privacy/visibility.js';
+import { assertCanViewPrivateContent, invalidateChatPermCache } from '../../privacy/visibility.js';
 import { computePublicUrl } from '../../../lib/r2.js';
 
 export interface UserFollowItem {
@@ -205,6 +205,7 @@ export class FollowService {
         followingId,
         at: new Date().toISOString(),
       });
+      await invalidateChatPermCache(followerId);
     }
 
     return { status: 'following' };
@@ -239,6 +240,7 @@ export class FollowService {
         followingId,
         at: new Date().toISOString(),
       });
+      await invalidateChatPermCache(followerId);
     }
   }
 

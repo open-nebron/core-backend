@@ -706,4 +706,81 @@ export const userRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
       return reply.status(200).send(result);
     }
   );
+
+  // GET /users/:userId/chat-permission?requesterId=<viewerId> (internal for chat-service)
+  app.get<{ Params: ByUserIdParams; Querystring: { requesterId?: string } }>(
+    '/users/:userId/chat-permission',
+    {
+      preHandler: [verifyInternalToken],
+      schema: {
+        description: 'Internal check whether requesterId may start a new DM with userId',
+        tags: ['Users', 'Internal'],
+        params: {
+          type: 'object',
+          properties: { userId: { type: 'string', minLength: 1 } },
+          required: ['userId'],
+        },
+        querystring: {
+          type: 'object',
+          properties: { requesterId: { type: 'string', minLength: 1 } },
+          required: ['requesterId'],
+        },
+        response: {
+          200: {
+            type: 'object',
+            properties: {
+              allowed: { type: 'boolean' },
+              reason: { type: 'string', nullable: true },
+            },
+            required: ['allowed', 'reason'],
+          },
+        },
+      },
+    },
+    async (request, reply) => {
+      const targetUserId = (request.params.userId || '').trim();
+      const requesterId = (request.query.requesterId || '').trim();
+      const cacheKey = `chat-perm:${requesterId}:${targetUserId}`;
+
+      try {
+        const cached = await getRedisClient().get(cacheKey);
+        if (cached) {
+          return reply.status(200).send(JSON.parse(cached));
+        }
+      } catch {
+        // Ignore Redis cache errors
+      }
+
+      const targetProfile = await getProfilesCollection().findOne(
+        { userId: targetUserId },
+        { projection: { userId: 1, isPrivate: 1 } }
+      );
+      if (!targetProfile) {
+        throw new NotFoundError('User not found', 'user_not_found');
+      }
+
+      let payload: { allowed: boolean; reason: string | null };
+      if (targetUserId === requesterId || !targetProfile.isPrivate) {
+        payload = { allowed: true, reason: null };
+      } else {
+        const targetFollowsRequester = await getFollowsCollection().findOne({
+          followerId: targetUserId,
+          followingId: requesterId,
+        });
+        if (targetFollowsRequester) {
+          payload = { allowed: true, reason: null };
+        } else {
+          payload = { allowed: false, reason: 'private_account_no_mutual_follow' };
+        }
+      }
+
+      try {
+        await getRedisClient().set(cacheKey, JSON.stringify(payload), 'EX', 300);
+      } catch {
+        // Ignore Redis cache errors
+      }
+
+      return reply.status(200).send(payload);
+    }
+  );
 };

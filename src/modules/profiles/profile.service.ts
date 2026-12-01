@@ -14,6 +14,7 @@ import { computePublicUrl, deleteObject, type MediaKind } from '../../lib/r2.js'
 import { env } from '../../config/env.js';
 import { defaultEventPublisher } from '../events/publisher.js';
 import { defaultFollowService } from '../social/follows/service.js';
+import { invalidateChatPermCache } from '../privacy/visibility.js';
 
 export interface ProfileResponse {
   userId: string;
@@ -138,6 +139,7 @@ export class ProfileService {
       if (wasPrivate && !data.isPrivate) {
         await defaultFollowService.acceptAllPendingForUser(userId);
       }
+      await invalidateChatPermCache(userId);
       await defaultEventPublisher.publishUserPrivacyChanged({
         userId,
         isPrivate: data.isPrivate,
