@@ -22,6 +22,10 @@ import type {
   CoreModerationQueued,
   CoreUserPrivacyChanged,
   CoreFollowRequestEventPayload,
+  CoreLiveStarted,
+  CoreLiveEnded,
+  CoreLiveChat,
+  CoreLiveViewerCount,
 } from '@nebron/contracts';
 
 export class RedisStreamsEventPublisher {
@@ -180,6 +184,22 @@ export class RedisStreamsEventPublisher {
     revokedAt: string;
   }): Promise<void> {
     await this.publish('core.location.live_stopped', payload);
+  }
+
+  async publishLiveStarted(payload: CoreLiveStarted): Promise<void> {
+    await this.publish('core.live.started', payload);
+  }
+
+  async publishLiveEnded(payload: CoreLiveEnded): Promise<void> {
+    await this.publish('core.live.ended', payload);
+  }
+
+  async publishLiveChat(payload: CoreLiveChat): Promise<void> {
+    await this.publish('core.live.chat', payload);
+  }
+
+  async publishLiveViewerCount(payload: CoreLiveViewerCount): Promise<void> {
+    await this.publish('core.live.viewer_count', payload);
   }
 }
 

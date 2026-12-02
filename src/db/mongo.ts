@@ -310,6 +310,48 @@ export interface ProfileLocationDocument {
   updatedAt: Date;
 }
 
+export type LiveStreamCategory = 'gaming' | 'music' | 'talk' | 'education' | 'other';
+export type LiveStreamStatus = 'scheduled' | 'live' | 'ended';
+export type LiveStreamIngestType = 'rtmp' | 'whip';
+export type LiveStreamEndReason = 'host_ended' | 'livekit_closed' | 'max_duration' | 'error';
+
+export interface LiveStreamDocument {
+  _id?: any;
+  hostId: string;
+  title: string;
+  category: LiveStreamCategory;
+  roomName: string;
+  status: LiveStreamStatus;
+  startedAt: Date | null;
+  endedAt: Date | null;
+  viewerCount: number;
+  peakViewerCount: number;
+  rtmpUrl: string;
+  streamKey: string;
+  whipUrl?: string | null;
+  ingestType: LiveStreamIngestType;
+  ingressId?: string | null;
+  endedBy: string | null;
+  endReason: LiveStreamEndReason | null;
+  createdAt: Date;
+}
+
+export interface LiveStreamViewerDocument {
+  _id?: any;
+  streamId: string;
+  userId: string;
+  joinedAt: Date;
+  leftAt: Date | null;
+}
+
+export interface LiveStreamMessageDocument {
+  _id?: any;
+  streamId: string;
+  userId: string;
+  body: string;
+  createdAt: Date;
+}
+
 export type EngagementEventType =
   | 'like'
   | 'comment'
@@ -1143,6 +1185,45 @@ export async function initMongoIndexes(database: Db): Promise<void> {
     { visible: 1, updatedAt: -1 },
     { name: 'idx_profile_locations_visible_updatedAt' }
   );
+
+  // V6-6: Live streaming
+  const liveStreams = database.collection<LiveStreamDocument>('live_streams');
+  await liveStreams.createIndex(
+    { hostId: 1, createdAt: -1 },
+    { name: 'idx_live_streams_hostId_createdAt' }
+  );
+  await liveStreams.createIndex(
+    { status: 1, startedAt: -1 },
+    { name: 'idx_live_streams_status_startedAt' }
+  );
+  await liveStreams.createIndex(
+    { status: 1, category: 1, startedAt: -1 },
+    { name: 'idx_live_streams_status_category_startedAt' }
+  );
+  await liveStreams.createIndex(
+    { roomName: 1 },
+    { name: 'idx_live_streams_roomName' }
+  );
+
+  const liveStreamViewers = database.collection<LiveStreamViewerDocument>('live_stream_viewers');
+  await liveStreamViewers.createIndex(
+    { joinedAt: 1 },
+    { expireAfterSeconds: 30 * 24 * 60 * 60, name: 'ttl_live_stream_viewers_30d' }
+  );
+  await liveStreamViewers.createIndex(
+    { streamId: 1, joinedAt: -1 },
+    { name: 'idx_live_stream_viewers_streamId_joinedAt' }
+  );
+
+  const liveStreamMessages = database.collection<LiveStreamMessageDocument>('live_stream_messages');
+  await liveStreamMessages.createIndex(
+    { createdAt: 1 },
+    { expireAfterSeconds: 7 * 24 * 60 * 60, name: 'ttl_live_stream_messages_7d' }
+  );
+  await liveStreamMessages.createIndex(
+    { streamId: 1, createdAt: -1 },
+    { name: 'idx_live_stream_messages_streamId_createdAt' }
+  );
 }
 
 export function getDb(): Db {
@@ -1345,6 +1426,22 @@ export function getLocationSharesCollection(dbInstance?: Db): Collection<Locatio
 
 export function getProfileLocationsCollection(dbInstance?: Db): Collection<ProfileLocationDocument> {
   return (dbInstance ?? getDb()).collection<ProfileLocationDocument>('profile_locations');
+}
+
+export function getLiveStreamsCollection(dbInstance?: Db): Collection<LiveStreamDocument> {
+  return (dbInstance ?? getDb()).collection<LiveStreamDocument>('live_streams');
+}
+
+export function getLiveStreamViewersCollection(
+  dbInstance?: Db
+): Collection<LiveStreamViewerDocument> {
+  return (dbInstance ?? getDb()).collection<LiveStreamViewerDocument>('live_stream_viewers');
+}
+
+export function getLiveStreamMessagesCollection(
+  dbInstance?: Db
+): Collection<LiveStreamMessageDocument> {
+  return (dbInstance ?? getDb()).collection<LiveStreamMessageDocument>('live_stream_messages');
 }
 
 export async function runInTransaction<T>(

@@ -67,6 +67,19 @@ const envSchema = z
     CONTACT_INVITE_ENC_KEY: z.string().optional(),
     DECISION_MAP_PROVIDER: z.enum(['mapbox', 'leaflet-osm', 'google-maps']).default('mapbox'),
     MAPBOX_ACCESS_TOKEN: z.string().optional(),
+
+    // V6-6: Live Streaming (LiveKit + Ingress)
+    LIVEKIT_HTTP_URL: z.string().default('http://localhost:7880'),
+    LIVEKIT_PUBLIC_URL: z.string().default('ws://localhost:7880'),
+    LIVEKIT_API_KEY: z.string().default('devkey'),
+    LIVEKIT_API_SECRET: z.string().default('secret'),
+    LIVEKIT_RTMP_PUBLIC_URL: z.string().default('rtmp://localhost:1935/live'),
+    LIVEKIT_WHIP_PUBLIC_URL: z.string().default('http://localhost:8085/w'),
+    DECISION_LIVE_STREAMING_INFRA: z
+      .enum(['livekit-ingress', 'cloudflare-stream-live', 'mux-live'])
+      .default('livekit-ingress'),
+    DECISION_LIVE_STREAM_MAX_DURATION_HOURS: z.coerce.number().int().min(1).max(24).default(8),
+    DECISION_LIVE_STREAM_MAX_VIEWERS: z.coerce.number().int().min(1).default(10000),
   })
   .refine(
     (data) => {
