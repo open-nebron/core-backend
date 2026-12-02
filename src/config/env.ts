@@ -32,6 +32,7 @@ const envSchema = z
     MAX_STORY_VIDEO_BYTES: z.coerce.number().default(52428800), // 50 MB
     MAX_REEL_VIDEO_BYTES: z.coerce.number().default(52428800), // 50 MB
     MAX_REEL_THUMBNAIL_BYTES: z.coerce.number().default(5242880), // 5 MB
+    MAX_STICKER_BYTES: z.coerce.number().default(1048576), // 1 MB
 
     // Preferences & Localization
     SUPPORTED_LANGUAGES: z.string().default('en,hi,ta,te,ml,kn,bn,mr,gu,pa,ur'),

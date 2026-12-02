@@ -217,6 +217,37 @@ export interface CommentThreadDepthDocument {
   createdAt: Date;
 }
 
+export type StickerPackOwnerType = 'user' | 'space';
+export type StickerFormat = 'webp' | 'gif' | 'apng' | 'png';
+
+export interface StickerPackDocument {
+  _id?: any;
+  ownerId: string;
+  ownerType: StickerPackOwnerType;
+  spaceId?: string | null;
+  name: string;
+  coverStickerKey: string;
+  coverStickerUrl: string;
+  isPublic: boolean;
+  usageCount?: number;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+export interface StickerDocument {
+  _id?: any;
+  id: string;
+  packId: string;
+  name: string;
+  fileKey: string;
+  fileUrl: string;
+  format: StickerFormat;
+  width: number;
+  height: number;
+  sizeBytes: number;
+  createdAt: Date;
+}
+
 export type EngagementEventType =
   | 'like'
   | 'comment'
@@ -968,6 +999,31 @@ export async function initMongoIndexes(database: Db): Promise<void> {
     { requesterId: 1, status: 1, createdAt: -1 },
     { name: 'idx_follow_requests_requester_status_created' }
   );
+
+  // V6-3: Animated sticker packs & stickers
+  const stickerPacks = database.collection<StickerPackDocument>('sticker_packs');
+  await stickerPacks.createIndex(
+    { ownerId: 1, ownerType: 1, createdAt: -1 },
+    { name: 'idx_sticker_packs_ownerId_ownerType_createdAt' }
+  );
+  await stickerPacks.createIndex(
+    { spaceId: 1, createdAt: -1 },
+    { name: 'idx_sticker_packs_spaceId_createdAt' }
+  );
+  await stickerPacks.createIndex(
+    { isPublic: 1, usageCount: -1, createdAt: -1 },
+    { name: 'idx_sticker_packs_isPublic_trending' }
+  );
+
+  const stickers = database.collection<StickerDocument>('stickers');
+  await stickers.createIndex(
+    { packId: 1, createdAt: 1 },
+    { name: 'idx_stickers_packId_createdAt' }
+  );
+  await stickers.createIndex(
+    { id: 1 },
+    { unique: true, name: 'idx_stickers_id_unique' }
+  );
 }
 
 export function getDb(): Db {
@@ -1142,6 +1198,14 @@ export function getPlatformDailyStatsCollection(dbInstance?: Db): Collection<Pla
 
 export function getReportSchedulesCollection(dbInstance?: Db): Collection<ReportScheduleDocument> {
   return (dbInstance ?? getDb()).collection<ReportScheduleDocument>('report_schedules');
+}
+
+export function getStickerPacksCollection(dbInstance?: Db): Collection<StickerPackDocument> {
+  return (dbInstance ?? getDb()).collection<StickerPackDocument>('sticker_packs');
+}
+
+export function getStickersCollection(dbInstance?: Db): Collection<StickerDocument> {
+  return (dbInstance ?? getDb()).collection<StickerDocument>('stickers');
 }
 
 export async function runInTransaction<T>(
