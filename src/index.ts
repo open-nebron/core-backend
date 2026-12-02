@@ -18,6 +18,10 @@ import {
   startReportSenderScheduler,
   stopReportSenderScheduler,
 } from './jobs/report-sender.js';
+import {
+  startLocationCleanupScheduler,
+  stopLocationCleanupScheduler,
+} from './jobs/location-cleanup.js';
 import { defaultSocialSearchService } from './modules/search/meili.service.js';
 
 async function bootstrap() {
@@ -73,6 +77,7 @@ async function bootstrap() {
     startAnalyticsRollupScheduler();
     startPlatformRollupScheduler();
     startReportSenderScheduler();
+    startLocationCleanupScheduler();
     void defaultSocialSearchService.backfillMissing().catch(() => {});
     console.log(`[CoreAPI] Listening on http://0.0.0.0:${env.PORT}`);
     console.log(`[CoreAPI] OpenAPI Documentation available at http://0.0.0.0:${env.PORT}/docs`);
@@ -92,6 +97,7 @@ async function bootstrap() {
         stopAnalyticsRollupScheduler();
         stopPlatformRollupScheduler();
         stopReportSenderScheduler();
+        stopLocationCleanupScheduler();
         await app.close();
         await eventConsumer.stop();
         jwksService.stopBackgroundRefresh();

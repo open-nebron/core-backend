@@ -65,6 +65,8 @@ const envSchema = z
     RESEND_API_KEY: z.string().optional(),
     SERVER_HASH_SALT: z.string().default('dev-contact-hash-salt-change-me'),
     CONTACT_INVITE_ENC_KEY: z.string().optional(),
+    DECISION_MAP_PROVIDER: z.enum(['mapbox', 'leaflet-osm', 'google-maps']).default('mapbox'),
+    MAPBOX_ACCESS_TOKEN: z.string().optional(),
   })
   .refine(
     (data) => {

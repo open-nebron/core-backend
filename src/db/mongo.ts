@@ -282,6 +282,34 @@ export interface ReferralDocument {
   acceptedAt: Date;
 }
 
+export type LocationShareScope = 'profile' | 'conversation';
+
+export interface LocationShareDocument {
+  _id?: any;
+  ownerId: string;
+  scope: LocationShareScope;
+  conversationId: string | null;
+  lat: number;
+  lng: number;
+  accuracy: number;
+  liveUntil: Date | null;
+  messageId: string | null;
+  revoked: boolean;
+  updatedAt: Date;
+  createdAt: Date;
+}
+
+export interface ProfileLocationDocument {
+  _id?: any;
+  userId: string;
+  lat: number;
+  lng: number;
+  city: string | null;
+  country: string | null;
+  visible: boolean;
+  updatedAt: Date;
+}
+
 export type EngagementEventType =
   | 'like'
   | 'comment'
@@ -1090,6 +1118,31 @@ export async function initMongoIndexes(database: Db): Promise<void> {
     { inviterId: 1, acceptedAt: -1 },
     { name: 'idx_referrals_inviterId_acceptedAt' }
   );
+
+  // V6-5: Location sharing & profile locations
+  const locationShares = database.collection<LocationShareDocument>('location_shares');
+  await locationShares.createIndex(
+    { ownerId: 1, createdAt: -1 },
+    { name: 'idx_location_shares_ownerId_createdAt' }
+  );
+  await locationShares.createIndex(
+    { conversationId: 1, liveUntil: 1 },
+    { name: 'idx_location_shares_conversationId_liveUntil' }
+  );
+  await locationShares.createIndex(
+    { liveUntil: 1 },
+    { name: 'idx_location_shares_liveUntil' }
+  );
+
+  const profileLocations = database.collection<ProfileLocationDocument>('profile_locations');
+  await profileLocations.createIndex(
+    { userId: 1 },
+    { unique: true, name: 'idx_profile_locations_userId_unique' }
+  );
+  await profileLocations.createIndex(
+    { visible: 1, updatedAt: -1 },
+    { name: 'idx_profile_locations_visible_updatedAt' }
+  );
 }
 
 export function getDb(): Db {
@@ -1284,6 +1337,14 @@ export function getInvitesCollection(dbInstance?: Db): Collection<InviteDocument
 
 export function getReferralsCollection(dbInstance?: Db): Collection<ReferralDocument> {
   return (dbInstance ?? getDb()).collection<ReferralDocument>('referrals');
+}
+
+export function getLocationSharesCollection(dbInstance?: Db): Collection<LocationShareDocument> {
+  return (dbInstance ?? getDb()).collection<LocationShareDocument>('location_shares');
+}
+
+export function getProfileLocationsCollection(dbInstance?: Db): Collection<ProfileLocationDocument> {
+  return (dbInstance ?? getDb()).collection<ProfileLocationDocument>('profile_locations');
 }
 
 export async function runInTransaction<T>(

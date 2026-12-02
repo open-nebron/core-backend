@@ -147,6 +147,40 @@ export class RedisStreamsEventPublisher {
       // Best-effort WS delivery
     }
   }
+
+  async publishLocationProfileUpdated(payload: {
+    userId: string;
+    lat?: number;
+    lng?: number;
+    city?: string | null;
+    country?: string | null;
+    visible: boolean;
+    updatedAt: string;
+  }): Promise<void> {
+    await this.publish('core.location.profile_updated', payload);
+  }
+
+  async publishLocationLiveUpdated(payload: {
+    shareId: string;
+    conversationId: string | null;
+    ownerId: string;
+    lat: number;
+    lng: number;
+    accuracy: number;
+    updatedAt: string;
+    liveUntil: string;
+  }): Promise<void> {
+    await this.publish('core.location.live_updated', payload);
+  }
+
+  async publishLocationLiveStopped(payload: {
+    shareId: string;
+    conversationId: string | null;
+    ownerId: string;
+    revokedAt: string;
+  }): Promise<void> {
+    await this.publish('core.location.live_stopped', payload);
+  }
 }
 
 export const defaultEventPublisher = new RedisStreamsEventPublisher();
