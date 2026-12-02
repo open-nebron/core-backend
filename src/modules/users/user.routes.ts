@@ -3,6 +3,7 @@ import { authenticateRequest } from '../../auth/hook.js';
 import {
   userSearchRateLimiter,
   userGetRateLimiter,
+  userQrRateLimiter,
   internalResolveUsernamesRateLimiter,
 } from '../../plugins/rate-limit.js';
 import {
@@ -17,7 +18,8 @@ import {
   type ProfileDocument,
   DEFAULT_PRIVACY,
 } from '../../db/mongo.js';
-import { NotFoundError, BlockedError, ForbiddenError, PrivateAccountError } from '../../utils/errors.js';
+import { BadRequestError, NotFoundError, BlockedError, ForbiddenError, PrivateAccountError } from '../../utils/errors.js';
+import { getUserQrPng, type QrSize } from './qr.service.js';
 import { computePublicUrl } from '../../lib/r2.js';
 import { env } from '../../config/env.js';
 import { getRedisClient } from '../../db/redis.js';
@@ -781,6 +783,46 @@ export const userRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
       }
 
       return reply.status(200).send(payload);
+    }
+  );
+
+  // GET /users/:userId/qr (public PNG QR code for profile sharing)
+  app.get<{ Params: ByUserIdParams; Querystring: { size?: string | number } }>(
+    '/users/:userId/qr',
+    {
+      preHandler: [userQrRateLimiter],
+      schema: {
+        description: 'Generate or retrieve cached 24h PNG QR code linking to user profile',
+        tags: ['Users'],
+        params: {
+          type: 'object',
+          properties: {
+            userId: { type: 'string' },
+          },
+          required: ['userId'],
+        },
+        querystring: {
+          type: 'object',
+          properties: {
+            size: { type: 'integer', enum: [256, 512], default: 256 },
+          },
+        },
+      },
+    },
+    async (request, reply) => {
+      const userId = (request.params.userId || '').trim();
+      const rawSize = request.query?.size;
+      const numericSize = rawSize === undefined || rawSize === '' ? 256 : Number(rawSize);
+      if (numericSize !== 256 && numericSize !== 512) {
+        throw new BadRequestError('size must be 256 or 512', 'invalid_qr_size');
+      }
+
+      const pngBuffer = await getUserQrPng(userId, numericSize as QrSize);
+      return reply
+        .status(200)
+        .header('Content-Type', 'image/png')
+        .header('Cache-Control', 'public, max-age=86400')
+        .send(pngBuffer);
     }
   );
 };

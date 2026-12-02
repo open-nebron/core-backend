@@ -12,6 +12,7 @@ const envSchema = z
     EVENTS_STREAM: z.string().default('nebron.events'),
     EVENTS_GROUP: z.string().default('core-api'),
     ALLOWED_ORIGINS: z.string().default('http://localhost:3000,http://localhost:8081'),
+    WEB_PUBLIC_URL: z.string().optional(),
     PUBLIC_WEB_URL: z.string().optional(),
     NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
     LOG_LEVEL: z.string().default('info'),
@@ -99,6 +100,15 @@ export function getAllowedOrigins(): string[] {
   return env.ALLOWED_ORIGINS.split(',')
     .map((origin) => origin.trim())
     .filter(Boolean);
+}
+
+export function getWebPublicUrl(): string {
+  const candidate =
+    env.WEB_PUBLIC_URL ||
+    env.PUBLIC_WEB_URL ||
+    getAllowedOrigins().find((origin) => origin !== '*' && /^https?:\/\//i.test(origin)) ||
+    'http://localhost:3000';
+  return candidate.replace(/\/+$/, '');
 }
 
 export function getSupportedLanguages(): string[] {

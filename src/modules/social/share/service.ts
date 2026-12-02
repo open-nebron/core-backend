@@ -1,6 +1,6 @@
 import { ObjectId, type Db } from 'mongodb';
 import type { Redis } from 'ioredis';
-import { env, getAllowedOrigins } from '../../../config/env.js';
+import { getWebPublicUrl } from '../../../config/env.js';
 import {
   getDb,
   getPostsCollection,
@@ -62,11 +62,7 @@ export class ShareService {
   }
 
   private getWebBaseUrl(): string {
-    const candidate =
-      env.PUBLIC_WEB_URL ||
-      getAllowedOrigins().find((origin) => origin !== '*' && /^https?:\/\//i.test(origin)) ||
-      'http://localhost:3000';
-    return candidate.replace(/\/+$/, '');
+    return getWebPublicUrl();
   }
 
   private async resolveTarget(

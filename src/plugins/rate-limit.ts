@@ -303,3 +303,10 @@ export const followRequestsListRateLimiter = createRedisRateLimiter({
   keyPrefix: 'ratelimit:follow_requests_list',
   keyGenerator: userKeyGen,
 });
+
+export const userQrRateLimiter = createRedisRateLimiter({
+  limit: 60,
+  windowSeconds: 60,
+  keyPrefix: 'ratelimit:user_qr',
+  keyGenerator: (req) => req.ip || (req.headers['x-forwarded-for'] as string) || 'unknown',
+});

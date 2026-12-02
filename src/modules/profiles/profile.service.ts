@@ -15,6 +15,7 @@ import { env } from '../../config/env.js';
 import { defaultEventPublisher } from '../events/publisher.js';
 import { defaultFollowService } from '../social/follows/service.js';
 import { invalidateChatPermCache } from '../privacy/visibility.js';
+import { invalidateUserQrCache } from '../users/qr.service.js';
 
 export interface ProfileResponse {
   userId: string;
@@ -140,6 +141,7 @@ export class ProfileService {
         await defaultFollowService.acceptAllPendingForUser(userId);
       }
       await invalidateChatPermCache(userId);
+      await invalidateUserQrCache(userId);
       await defaultEventPublisher.publishUserPrivacyChanged({
         userId,
         isPrivate: data.isPrivate,
@@ -223,6 +225,8 @@ export class ProfileService {
     if (updateResult.matchedCount === 0) {
       throw new NotFoundError('Profile not found', 'profile_not_found');
     }
+
+    await invalidateUserQrCache(userId);
 
     return { username: normalized };
   }
