@@ -83,6 +83,31 @@ export const patchMeSchema = z
       })
       .transform(sanitizeBio)
       .optional(),
+    link: z
+      .union([z.string(), z.null()])
+      .superRefine((val, ctx) => {
+        if (val === null || val === undefined) return;
+        const trimmed = val.trim();
+        if (trimmed === '') return;
+        if (trimmed.length > 200) {
+          ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Link must not exceed 200 characters' });
+          return;
+        }
+        try {
+          const parsed = new URL(trimmed);
+          if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+            ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Link must use http:// or https://' });
+          }
+        } catch {
+          ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Link must be a valid URL' });
+        }
+      })
+      .transform((val) => {
+        if (val === null) return null;
+        const trimmed = val.trim();
+        return trimmed === '' ? null : trimmed;
+      })
+      .optional(),
     language: z
       .string()
       .superRefine((val, ctx) => {
@@ -105,13 +130,14 @@ export const patchMeSchema = z
       data.dateOfBirth !== undefined ||
       data.about !== undefined ||
       data.bio !== undefined ||
+      data.link !== undefined ||
       data.language !== undefined ||
       data.theme !== undefined ||
       data.messageRequestPolicy !== undefined ||
       data.isPrivate !== undefined,
     {
       message:
-        'At least one field (name, dateOfBirth, about, bio, language, theme, messageRequestPolicy, isPrivate) must be provided',
+        'At least one field (name, dateOfBirth, about, bio, link, language, theme, messageRequestPolicy, isPrivate) must be provided',
     }
   );
 

@@ -26,6 +26,7 @@ export interface ProfileDocument {
   dateOfBirth: Date | string | null;
   about: string | null;
   bio: string | null;
+  link?: string | null;
   language: string;
   theme: UserTheme;
   messageRequestPolicy?: MessageRequestPolicy;

@@ -133,6 +133,7 @@ describe('Profile and Health API Routes', () => {
         dateOfBirth: new Date('1990-03-11'),
         about: null,
         bio: 'There is no spoon.',
+        link: null,
         language: 'en',
         theme: 'system',
         avatarKey: null,
@@ -158,6 +159,7 @@ describe('Profile and Health API Routes', () => {
         dateOfBirth: '1990-03-11',
         about: null,
         bio: 'There is no spoon.',
+        link: null,
         language: 'en',
         theme: 'system',
         messageRequestPolicy: 'known',
@@ -534,6 +536,42 @@ describe('Profile and Health API Routes', () => {
 
       expect(res.statusCode).toBe(200);
       expect(res.json()).toEqual({ username: 'my_new_handle' });
+    });
+
+    it('accepts valid https link and rejects unsafe javascript: link in PATCH /me', async () => {
+      const now = new Date('2026-01-01T00:00:00Z');
+      vi.spyOn(profileService, 'updateProfile').mockResolvedValueOnce({
+        userId: mockUserId,
+        username: 'the_one',
+        name: 'Neo',
+        dateOfBirth: null,
+        about: null,
+        bio: null,
+        link: 'https://nebron.app',
+        language: 'en',
+        theme: 'system',
+        avatarKey: null,
+        bannerKey: null,
+        createdAt: now,
+        updatedAt: now,
+      });
+
+      const okRes = await app.inject({
+        method: 'PATCH',
+        url: '/me',
+        headers: { authorization: `Bearer ${validToken}` },
+        payload: { link: 'https://nebron.app' },
+      });
+      expect(okRes.statusCode).toBe(200);
+      expect(okRes.json().link).toBe('https://nebron.app');
+
+      const badRes = await app.inject({
+        method: 'PATCH',
+        url: '/me',
+        headers: { authorization: `Bearer ${validToken}` },
+        payload: { link: 'javascript:alert(1)' },
+      });
+      expect(badRes.statusCode).toBe(400);
     });
   });
 });

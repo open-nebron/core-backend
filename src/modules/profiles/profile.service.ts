@@ -24,6 +24,7 @@ export interface ProfileResponse {
   dateOfBirth: string | null;
   about: string | null;
   bio: string | null;
+  link: string | null;
   language: string;
   theme: UserTheme;
   messageRequestPolicy: MessageRequestPolicy;
@@ -55,6 +56,7 @@ export function formatProfileResponse(doc: ProfileDocument): ProfileResponse {
     dateOfBirth: dobStr,
     about: doc.about ?? null,
     bio: doc.bio ?? null,
+    link: doc.link ?? null,
     language: doc.language || env.DEFAULT_LANGUAGE,
     theme: doc.theme || 'system',
     messageRequestPolicy: doc.messageRequestPolicy || 'known',
@@ -99,6 +101,7 @@ export class ProfileService {
       dateOfBirth?: string;
       about?: string;
       bio?: string;
+      link?: string | null;
       language?: string;
       theme?: UserTheme;
       messageRequestPolicy?: MessageRequestPolicy;
@@ -121,6 +124,7 @@ export class ProfileService {
     if (data.dateOfBirth !== undefined) updateFields.dateOfBirth = data.dateOfBirth;
     if (data.about !== undefined) updateFields.about = data.about;
     if (data.bio !== undefined) updateFields.bio = data.bio;
+    if (data.link !== undefined) updateFields.link = data.link;
     if (data.language !== undefined) updateFields.language = data.language;
     if (data.theme !== undefined) updateFields.theme = data.theme;
     if (data.messageRequestPolicy !== undefined) updateFields.messageRequestPolicy = data.messageRequestPolicy;
