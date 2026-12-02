@@ -507,6 +507,7 @@ export const userRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
               pendingRequestId: { type: 'string', nullable: true },
               online: { type: 'boolean' },
               lastSeenAt: { type: 'string', nullable: true },
+              language: { type: 'string' },
               privacy: {
                 type: 'object',
                 properties: {
@@ -599,6 +600,7 @@ export const userRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
 
       if (isSelf || isInternal) {
         responseObj.privacy = privacy;
+        responseObj.language = doc.language || env.DEFAULT_LANGUAGE;
       }
 
       if (includeOnline && doc.online !== undefined) {
