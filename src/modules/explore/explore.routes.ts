@@ -5,7 +5,7 @@ import { defaultExploreService } from './explore.service.js';
 
 const trendingQuerySchema = z.object({
   type: z.enum(['posts', 'reels']).default('posts'),
-  period: z.enum(['24h', '7d']).default('7d'),
+  period: z.enum(['24h', '7d', '30d']).default('7d'),
   limit: z.coerce.number().int().min(1).max(50).default(20),
 });
 
@@ -25,7 +25,7 @@ export const exploreRoutes: FastifyPluginAsync = async (app: FastifyInstance) =>
           type: 'object',
           properties: {
             type: { type: 'string', enum: ['posts', 'reels'], default: 'posts' },
-            period: { type: 'string', enum: ['24h', '7d'], default: '7d' },
+            period: { type: 'string', enum: ['24h', '7d', '30d'], default: '7d' },
             limit: { type: 'integer', minimum: 1, maximum: 50, default: 20 },
           },
         },

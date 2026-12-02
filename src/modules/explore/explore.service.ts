@@ -17,7 +17,7 @@ import { defaultPostService, PostService, type PostResponse } from '../social/po
 import { defaultReelsService, ReelsService, type ReelResponse } from '../reels/reels.service.js';
 
 export type ExploreTrendingType = 'posts' | 'reels';
-export type ExploreTrendingPeriod = '24h' | '7d';
+export type ExploreTrendingPeriod = '24h' | '7d' | '30d';
 export type SuggestionReason = 'friends_of_friends' | 'similar_interests' | 'popular';
 
 export interface ExploreSuggestionItem {
@@ -85,9 +85,13 @@ export class ExploreService {
   }> {
     const database = this.db();
     const nowMs = Date.now();
-    const since = new Date(
-      nowMs - (period === '24h' ? 24 * 3_600_000 : 7 * 24 * 3_600_000)
-    );
+    const lookbackMs =
+      period === '24h'
+        ? 24 * 3_600_000
+        : period === '30d'
+          ? 30 * 24 * 3_600_000
+          : 7 * 24 * 3_600_000;
+    const since = new Date(nowMs - lookbackMs);
 
     const [blockedIds, bannedProfiles] = await Promise.all([
       getBlockedUserIds(viewerId, undefined, database),
@@ -114,7 +118,7 @@ export class ExploreService {
         .toArray();
 
       // If strict window is completely empty for an empty feed user, backfill with recent non-deleted posts
-      if (candidates.length === 0 && period === '7d') {
+      if (candidates.length === 0 && (period === '7d' || period === '30d')) {
         candidates = await getPostsCollection(database)
           .find({
             deleted: false,
@@ -167,7 +171,7 @@ export class ExploreService {
       .limit(Math.max(200, limit * 8))
       .toArray();
 
-    if (reelCandidates.length === 0 && period === '7d') {
+    if (reelCandidates.length === 0 && (period === '7d' || period === '30d')) {
       reelCandidates = await getReelsCollection(database)
         .find({
           deleted: false,

@@ -748,4 +748,64 @@ describe('Social - V4-6 Explore, Profile Stats & Meilisearch Search', () => {
     expect(storiesRes.statusCode).toBe(200);
     expect(storiesRes.json().stories[0].mediaUrl).toBe(computePublicUrl(storyMediaKey));
   });
+
+  it('11. GET /explore/trending supports 30d period and GET /hashtags/:tag/posts supports tab=top|media', async () => {
+    const olderPostId = new ObjectId();
+    const hotImgPostId = new ObjectId();
+
+    await db.collection('posts').insertMany([
+      {
+        _id: olderPostId,
+        authorId: userB,
+        body: 'Older 20d post #designweek',
+        hashtags: ['designweek'],
+        likeCount: 1,
+        commentCount: 0,
+        shareCount: 0,
+        saveCount: 0,
+        deleted: false,
+        createdAt: new Date(Date.now() - 20 * 24 * 3_600_000),
+        updatedAt: new Date(),
+      },
+      {
+        _id: hotImgPostId,
+        authorId: userB,
+        body: 'Popular photo #designweek',
+        hashtags: ['designweek'],
+        imageKey: `posts/${userB}/photo.jpg`,
+        likeCount: 25,
+        commentCount: 5,
+        shareCount: 2,
+        saveCount: 3,
+        deleted: false,
+        createdAt: new Date(Date.now() - 2 * 24 * 3_600_000),
+        updatedAt: new Date(),
+      },
+    ]);
+
+    const res30d = await app.inject({
+      method: 'GET',
+      url: '/explore/trending?type=posts&period=30d&limit=10',
+      headers: { authorization: `Bearer ${tokenA}` },
+    });
+    expect(res30d.statusCode).toBe(200);
+    expect(res30d.json().period).toBe('30d');
+    expect(res30d.json().items.some((p: any) => p.id === olderPostId.toString())).toBe(true);
+
+    const topRes = await app.inject({
+      method: 'GET',
+      url: '/hashtags/designweek/posts?tab=top',
+      headers: { authorization: `Bearer ${tokenA}` },
+    });
+    expect(topRes.statusCode).toBe(200);
+    expect(topRes.json().data[0].id).toBe(hotImgPostId.toString());
+
+    const mediaRes = await app.inject({
+      method: 'GET',
+      url: '/hashtags/designweek/posts?tab=media',
+      headers: { authorization: `Bearer ${tokenA}` },
+    });
+    expect(mediaRes.statusCode).toBe(200);
+    expect(mediaRes.json().data.map((p: any) => p.id)).toEqual([hotImgPostId.toString()]);
+  });
 });

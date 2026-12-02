@@ -681,7 +681,8 @@ export class PostService {
     viewerId: string,
     rawTag: string,
     limit: number = 20,
-    before?: string
+    before?: string,
+    tab: 'recent' | 'top' | 'media' = 'recent'
   ): Promise<HashtagPostsResponse> {
     const tag = rawTag.replace(/^#/, '').trim().toLowerCase();
     const blockedIds = await getBlockedUserIds(viewerId, undefined, this.customDb);
@@ -689,7 +690,7 @@ export class PostService {
     const beforeDate = before ? new Date(before) : undefined;
 
     const [rawPosts, postCount] = await Promise.all([
-      this.repo.getPostsByHashtag(tag, limit * 3 + 1, beforeDate, excluded),
+      this.repo.getPostsByHashtag(tag, tab === 'recent' ? limit * 3 + 1 : 200, beforeDate, excluded),
       this.repo.countPostsByHashtag(tag, excluded),
     ]);
 
@@ -698,7 +699,19 @@ export class PostService {
       rawPosts.map((p) => p.authorId),
       this.customDb
     );
-    const visiblePosts = rawPosts.filter((p) => visibleAuthorIds.has(p.authorId));
+    let visiblePosts = rawPosts.filter((p) => visibleAuthorIds.has(p.authorId));
+    if (tab === 'media') {
+      visiblePosts = visiblePosts.filter((p) => Boolean(p.imageKey));
+    } else if (tab === 'top') {
+      visiblePosts = [...visiblePosts].sort((a, b) => {
+        const engA =
+          (a.likeCount ?? 0) + (a.commentCount ?? 0) * 2 + (a.shareCount ?? 0) * 3 + (a.saveCount ?? 0) * 2;
+        const engB =
+          (b.likeCount ?? 0) + (b.commentCount ?? 0) * 2 + (b.shareCount ?? 0) * 3 + (b.saveCount ?? 0) * 2;
+        if (engB !== engA) return engB - engA;
+        return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+      });
+    }
     const hasMore = visiblePosts.length > limit;
     const posts = hasMore ? visiblePosts.slice(0, limit) : visiblePosts;
     const data = await this.formatPostsList(viewerId, posts, { excludeBanned: true });

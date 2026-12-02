@@ -21,6 +21,7 @@ interface HashtagParams {
 interface HashtagPostsQuery {
   limit?: number;
   before?: string;
+  tab?: 'recent' | 'top' | 'media';
 }
 
 interface TrendingQuery {
@@ -188,13 +189,14 @@ export const hashtagRoutes: FastifyPluginAsync = async (app: FastifyInstance) =>
           },
           required: ['tag'],
         },
-        querystring: {
-          type: 'object',
-          properties: {
-            limit: { type: 'integer', minimum: 1, maximum: 50, default: 20 },
-            before: { type: 'string', format: 'date-time' },
+          querystring: {
+            type: 'object',
+            properties: {
+              limit: { type: 'integer', minimum: 1, maximum: 50, default: 20 },
+              before: { type: 'string', format: 'date-time' },
+              tab: { type: 'string', enum: ['recent', 'top', 'media'], default: 'recent' },
+            },
           },
-        },
       },
     },
     async (
@@ -221,7 +223,8 @@ export const hashtagRoutes: FastifyPluginAsync = async (app: FastifyInstance) =>
           viewerId,
           tag,
           parsedQuery.limit,
-          parsedQuery.before
+          parsedQuery.before,
+          parsedQuery.tab
         );
         return reply.status(200).send(result);
       } catch (err) {

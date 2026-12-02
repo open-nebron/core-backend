@@ -135,6 +135,7 @@ export const hashtagParamSchema = z.object({
 export const hashtagPostsQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(50).default(20),
   before: z.string().datetime().optional(),
+  tab: z.enum(['recent', 'top', 'media']).default('recent'),
 });
 
 export const trendingHashtagsQuerySchema = z.object({
