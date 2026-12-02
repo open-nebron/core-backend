@@ -35,6 +35,7 @@ import { SocialEventPublisher, defaultSocialEventPublisher } from '../social/eve
 import { REEL_VIEWS_BUFFER_KEY } from '../../jobs/reel-jobs.js';
 import { defaultSocialSearchService } from '../search/meili.service.js';
 import { HashtagFollowAndModerationService } from '../social/hashtags/moderation.service.js';
+import { computeBlurhashForObjectKey } from '../../lib/blurhash.js';
 import type { ReelConfirmInput } from './reels.schema.js';
 
 export interface ReelAuthorResponse {
@@ -52,6 +53,7 @@ export interface ReelResponse {
   caption: string | null;
   videoUrl: string;
   thumbnailUrl: string | null;
+  blurhash: string | null;
   duration: number;
   viewCount: number;
   likeCount: number;
@@ -207,6 +209,7 @@ export class ReelsService {
         caption: doc.caption ?? null,
         videoUrl: resolveMediaUrl(doc.videoKey, doc.videoUrl) ?? doc.videoUrl,
         thumbnailUrl: resolveMediaUrl(doc.thumbnailKey, doc.thumbnailUrl),
+        blurhash: doc.blurhash ?? null,
         duration: doc.duration,
         viewCount: (doc.viewCount ?? 0) + (bufferedViews.get(id) ?? 0),
         likeCount: doc.likeCount ?? 0,
@@ -288,6 +291,7 @@ export class ReelsService {
 
     const thumbnailKey = input.thumbnailKey ?? null;
     let thumbnailUrl: string | null = null;
+    let thumbnailBlurhash: string | null = null;
     if (thumbnailKey) {
       if (!isValidUserKey(userId, 'reel', thumbnailKey)) {
         throw new BadRequestError('Invalid thumbnail objectKey prefix for user', 'invalid_object_key');
@@ -305,6 +309,7 @@ export class ReelsService {
         throw new BadRequestError('Thumbnail exceeds max allowed size', 'file_too_large');
       }
       thumbnailUrl = computePublicUrl(thumbnailKey);
+      thumbnailBlurhash = await computeBlurhashForObjectKey(thumbnailKey);
     }
 
     const caption = input.caption && input.caption.length > 0 ? input.caption : null;
@@ -326,6 +331,7 @@ export class ReelsService {
       videoUrl,
       thumbnailKey,
       thumbnailUrl,
+      blurhash: thumbnailBlurhash,
       duration: input.duration,
       viewCount: 0,
       likeCount: 0,

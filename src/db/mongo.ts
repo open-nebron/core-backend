@@ -125,6 +125,7 @@ export interface PostDocument {
   body: string;
   imageKey: string | null;
   imageUrl: string | null;
+  blurhash?: string | null;
   mentions?: string[];
   hashtags?: string[];
   likeCount: number;
@@ -455,6 +456,7 @@ export interface ReelDocument {
   videoUrl: string;
   thumbnailKey: string | null;
   thumbnailUrl: string | null;
+  blurhash?: string | null;
   duration: number;
   viewCount: number;
   likeCount: number;

@@ -35,6 +35,7 @@ import { resolveAndRecordTokens, emitTokenEvents } from '../tokens.js';
 import { defaultSocialSearchService } from '../../search/meili.service.js';
 import { HashtagFollowAndModerationService } from '../hashtags/moderation.service.js';
 import { getHashtagFollowsCollection, getPostsCollection } from '../../../db/mongo.js';
+import { computeBlurhashForObjectKey } from '../../../lib/blurhash.js';
 
 export interface AuthorSummary {
   userId: string;
@@ -49,6 +50,7 @@ export interface PostResponse {
   body: string;
   imageKey?: string | null;
   imageUrl?: string | null;
+  blurhash?: string | null;
   mentions: string[];
   hashtags: string[];
   likeCount: number;
@@ -132,6 +134,7 @@ export class PostService {
 
     let finalImageKey: string | null = null;
     let finalImageUrl: string | null = null;
+    let finalBlurhash: string | null = null;
 
     if (imageKey) {
       if (!isValidUserKey(authorId, 'post', imageKey)) {
@@ -162,6 +165,7 @@ export class PostService {
 
       finalImageKey = imageKey;
       finalImageUrl = computePublicUrl(imageKey);
+      finalBlurhash = await computeBlurhashForObjectKey(imageKey);
     }
 
     const { mentions, hashtags } = await resolveAndRecordTokens({
@@ -187,6 +191,7 @@ export class PostService {
           body,
           imageKey: finalImageKey,
           imageUrl: finalImageUrl,
+          blurhash: finalBlurhash,
           mentions,
           hashtags,
           likeCount: 0,
@@ -245,6 +250,7 @@ export class PostService {
       body: createdPost.body,
       imageKey: finalImageKey,
       imageUrl: finalImageUrl,
+      blurhash: finalBlurhash,
       mentions,
       hashtags,
       likeCount: 0,
@@ -306,6 +312,7 @@ export class PostService {
         body: p.body,
         imageKey: p.imageKey ?? null,
         imageUrl: resolveMediaUrl(p.imageKey, p.imageUrl),
+        blurhash: p.blurhash ?? null,
         mentions: p.mentions ?? [],
         hashtags: p.hashtags ?? [],
         likeCount: p.likeCount ?? 0,
@@ -371,6 +378,7 @@ export class PostService {
       body: post.body,
       imageKey: post.imageKey ?? null,
       imageUrl: resolveMediaUrl(post.imageKey, post.imageUrl),
+      blurhash: post.blurhash ?? null,
       mentions: post.mentions ?? [],
       hashtags: post.hashtags ?? [],
       likeCount: post.likeCount ?? 0,
@@ -592,6 +600,7 @@ export class PostService {
       body: updated.body,
       imageKey: updated.imageKey ?? null,
       imageUrl: resolveMediaUrl(updated.imageKey, updated.imageUrl),
+      blurhash: updated.blurhash ?? null,
       mentions: updated.mentions ?? [],
       hashtags: updated.hashtags ?? [],
       likeCount: updated.likeCount ?? 0,

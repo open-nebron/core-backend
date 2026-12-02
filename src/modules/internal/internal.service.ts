@@ -34,6 +34,7 @@ export interface InternalPostItem {
   authorId: string;
   body: string;
   imageUrl: string | null;
+  blurhash: string | null;
   mentions: string[];
   hashtags: string[];
   likeCount: number;
@@ -54,6 +55,7 @@ export interface InternalReelItem {
   caption: string | null;
   videoUrl: string;
   thumbnailUrl: string | null;
+  blurhash: string | null;
   duration: number;
   hashtags: string[];
   likeCount: number;
@@ -216,6 +218,7 @@ export class InternalService {
         authorId: doc.authorId,
         body: doc.body,
         imageUrl: resolveMediaUrl(doc.imageKey, doc.imageUrl),
+        blurhash: doc.blurhash ?? null,
         mentions: doc.mentions ?? [],
         hashtags: doc.hashtags ?? [],
         likeCount: doc.likeCount ?? 0,
@@ -279,6 +282,7 @@ export class InternalService {
         caption: doc.caption ?? null,
         videoUrl: resolveMediaUrl(doc.videoKey, doc.videoUrl) ?? '',
         thumbnailUrl: resolveMediaUrl(doc.thumbnailKey, doc.thumbnailUrl),
+        blurhash: doc.blurhash ?? null,
         duration: doc.duration ?? 0,
         hashtags: extractHashtags(doc.caption),
         likeCount: doc.likeCount ?? 0,

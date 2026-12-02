@@ -131,6 +131,7 @@ export class PostRepository {
     if (fields.removeImage) {
       $set.imageKey = null;
       $set.imageUrl = null;
+      $set.blurhash = null;
     }
 
     const res = await this.getCollection().findOneAndUpdate(
