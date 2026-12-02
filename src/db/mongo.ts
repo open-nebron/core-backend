@@ -46,6 +46,7 @@ export interface ProfileDocument {
   verifiedBy?: string | null;
   verificationCategory?: string | null;
   isPrivate?: boolean;
+  phone_hash?: string | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -246,6 +247,39 @@ export interface StickerDocument {
   height: number;
   sizeBytes: number;
   createdAt: Date;
+}
+
+export interface ContactsUploadDocument {
+  _id?: any;
+  userId: string;
+  uploadedAt: Date;
+  contactCount: number;
+  matchedCount: number;
+  contactsHash: string;
+  expiresAt: Date;
+}
+
+export type InviteStatus = 'pending' | 'accepted' | 'expired';
+
+export interface InviteDocument {
+  _id?: any;
+  inviterId: string;
+  email: string;
+  emailPlain: string;
+  status: InviteStatus;
+  inviteCode: string;
+  acceptedByUserId?: string | null;
+  acceptedAt?: Date | null;
+  expiresAt: Date;
+  createdAt: Date;
+}
+
+export interface ReferralDocument {
+  _id?: any;
+  inviterId: string;
+  inviteeId: string;
+  inviteCode: string;
+  acceptedAt: Date;
 }
 
 export type EngagementEventType =
@@ -1024,6 +1058,38 @@ export async function initMongoIndexes(database: Db): Promise<void> {
     { id: 1 },
     { unique: true, name: 'idx_stickers_id_unique' }
   );
+
+  // V6-4: Contact sync uploads, invites, and referrals
+  const contactsUploads = database.collection<ContactsUploadDocument>('contacts_uploads');
+  await contactsUploads.createIndex(
+    { userId: 1, uploadedAt: -1 },
+    { name: 'idx_contacts_uploads_userId_uploadedAt' }
+  );
+  await contactsUploads.createIndex(
+    { expiresAt: 1 },
+    { expireAfterSeconds: 0, name: 'idx_contacts_uploads_expiresAt_ttl' }
+  );
+
+  const invites = database.collection<InviteDocument>('invites');
+  await invites.createIndex(
+    { inviterId: 1, createdAt: -1 },
+    { name: 'idx_invites_inviterId_createdAt' }
+  );
+  await invites.createIndex(
+    { inviteCode: 1 },
+    { unique: true, name: 'idx_invites_inviteCode_unique' }
+  );
+  await invites.createIndex({ email: 1 }, { name: 'idx_invites_email' });
+
+  const referrals = database.collection<ReferralDocument>('referrals');
+  await referrals.createIndex(
+    { inviteeId: 1 },
+    { unique: true, name: 'idx_referrals_inviteeId_unique' }
+  );
+  await referrals.createIndex(
+    { inviterId: 1, acceptedAt: -1 },
+    { name: 'idx_referrals_inviterId_acceptedAt' }
+  );
 }
 
 export function getDb(): Db {
@@ -1206,6 +1272,18 @@ export function getStickerPacksCollection(dbInstance?: Db): Collection<StickerPa
 
 export function getStickersCollection(dbInstance?: Db): Collection<StickerDocument> {
   return (dbInstance ?? getDb()).collection<StickerDocument>('stickers');
+}
+
+export function getContactsUploadsCollection(dbInstance?: Db): Collection<ContactsUploadDocument> {
+  return (dbInstance ?? getDb()).collection<ContactsUploadDocument>('contacts_uploads');
+}
+
+export function getInvitesCollection(dbInstance?: Db): Collection<InviteDocument> {
+  return (dbInstance ?? getDb()).collection<InviteDocument>('invites');
+}
+
+export function getReferralsCollection(dbInstance?: Db): Collection<ReferralDocument> {
+  return (dbInstance ?? getDb()).collection<ReferralDocument>('referrals');
 }
 
 export async function runInTransaction<T>(

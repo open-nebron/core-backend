@@ -25,6 +25,7 @@ import { verificationRoutes } from './modules/verification/verification.routes.j
 import { internalRoutes } from './modules/internal/internal.routes.js';
 import { translationRoutes } from './modules/translation/translation.routes.js';
 import { stickerRoutes } from './modules/stickers/stickers.routes.js';
+import { contactsRoutes } from './modules/contacts/contacts.routes.js';
 
 export async function buildApp(): Promise<FastifyInstance> {
   const isDev = env.NODE_ENV === 'development';
@@ -108,6 +109,7 @@ export async function buildApp(): Promise<FastifyInstance> {
   await app.register(internalRoutes);
   await app.register(translationRoutes);
   await app.register(stickerRoutes);
+  await app.register(contactsRoutes);
 
   return app;
 }

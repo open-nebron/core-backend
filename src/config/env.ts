@@ -63,6 +63,8 @@ const envSchema = z
     DEEPL_API_KEY: z.string().optional(),
     ADMIN_NOTIFICATION_EMAIL: z.string().default('admin@nebron.com'),
     RESEND_API_KEY: z.string().optional(),
+    SERVER_HASH_SALT: z.string().default('dev-contact-hash-salt-change-me'),
+    CONTACT_INVITE_ENC_KEY: z.string().optional(),
   })
   .refine(
     (data) => {
