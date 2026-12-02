@@ -138,6 +138,7 @@ export const profileRoutes: FastifyPluginAsync = async (app: FastifyInstance) =>
               verified: { type: 'boolean' },
               verifiedAt: { type: 'string', nullable: true },
               verificationCategory: { type: 'string', nullable: true },
+              isPrivate: { type: 'boolean' },
               followerCount: { type: 'integer' },
               followingCount: { type: 'integer' },
               postCount: { type: 'integer' },

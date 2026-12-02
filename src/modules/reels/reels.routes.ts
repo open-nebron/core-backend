@@ -95,7 +95,7 @@ export const reelRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
             videoKey: { type: 'string' },
             thumbnailKey: { type: 'string', nullable: true },
             caption: { type: 'string', nullable: true, maxLength: 300 },
-            duration: { type: 'number', minimum: 5, maximum: 60 },
+            duration: { type: 'number', minimum: 5, maximum: 120 },
           },
         },
       },

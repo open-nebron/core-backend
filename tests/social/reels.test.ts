@@ -353,7 +353,7 @@ describe('Social - Reels Module', () => {
     expect(badMimeRes.json().error.code).toBe('invalid_media_type');
   });
 
-  it('4. Confirm reel rejects duration < 5s or > 60s, caption > 300 chars, or mismatched user prefix', async () => {
+  it('4. Confirm reel rejects duration < 5s or > 120s, caption > 300 chars, or mismatched user prefix', async () => {
     const validKey = `reels/${userA}/${crypto.randomUUID()}.mp4`;
 
     const tooShort = await app.inject({
@@ -368,7 +368,7 @@ describe('Social - Reels Module', () => {
       method: 'POST',
       url: '/reels/confirm',
       headers: { authorization: `Bearer ${tokenA}` },
-      payload: { videoKey: validKey, duration: 61 },
+      payload: { videoKey: validKey, duration: 121 },
     });
     expect(tooLong.statusCode).toBe(400);
 

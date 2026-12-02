@@ -169,9 +169,40 @@ describe('Profile and Health API Routes', () => {
         verified: false,
         verifiedAt: null,
         verificationCategory: null,
+        isPrivate: false,
         createdAt: now.toISOString(),
         updatedAt: now.toISOString(),
       });
+    });
+
+    it('preserves isPrivate: true in GET /me response', async () => {
+      const now = new Date('2026-01-01T00:00:00Z');
+      vi.spyOn(profileService, 'getProfileByUserId').mockResolvedValueOnce({
+        userId: mockUserId,
+        username: 'the_one',
+        name: 'Thomas Anderson',
+        dateOfBirth: null,
+        about: null,
+        bio: null,
+        language: 'en',
+        theme: 'system',
+        avatarKey: null,
+        bannerKey: null,
+        isPrivate: true,
+        createdAt: now,
+        updatedAt: now,
+      });
+
+      const res = await app.inject({
+        method: 'GET',
+        url: '/me',
+        headers: {
+          authorization: `Bearer ${validToken}`,
+        },
+      });
+
+      expect(res.statusCode).toBe(200);
+      expect(res.json().isPrivate).toBe(true);
     });
 
     it('returns stored non-zero postCount, followerCount, followingCount on GET /me', async () => {

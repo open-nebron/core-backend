@@ -46,7 +46,7 @@ export const reelConfirmSchema = z.object({
     .number()
     .finite('Duration must be a valid number')
     .min(5, 'Reel duration must be at least 5 seconds')
-    .max(60, 'Reel duration cannot exceed 60 seconds'),
+    .max(120, 'Reel duration cannot exceed 120 seconds'),
 });
 
 export const reelsFeedQuerySchema = z.object({
