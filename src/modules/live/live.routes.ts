@@ -7,6 +7,7 @@ import {
   createLiveStreamSchema,
   defaultLiveStreamingService,
   endLiveStreamSchema,
+  goLiveStreamSchema,
   listLiveChatQuerySchema,
   listLiveStreamsQuerySchema,
   LiveStreamingService,
@@ -80,7 +81,8 @@ export function buildLiveRoutes(
         },
       },
       async (request, reply) => {
-        await service.goLive(request.user.userId, request.params.id);
+        const body = goLiveStreamSchema.parse(request.body ?? {});
+        await service.goLive(request.user.userId, request.params.id, body);
         return reply.status(204).send();
       }
     );

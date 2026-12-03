@@ -317,11 +317,15 @@ export type LiveStreamStatus = 'scheduled' | 'live' | 'ended';
 export type LiveStreamIngestType = 'rtmp' | 'whip';
 export type LiveStreamEndReason = 'host_ended' | 'livekit_closed' | 'max_duration' | 'error';
 
+export type LiveStreamAudience = 'everyone' | 'followers';
+
 export interface LiveStreamDocument {
   _id?: any;
   hostId: string;
   title: string;
   category: LiveStreamCategory;
+  audience?: LiveStreamAudience;
+  thumbnailUrl?: string | null;
   roomName: string;
   status: LiveStreamStatus;
   startedAt: Date | null;

@@ -518,4 +518,103 @@ describe('Live Streaming (V6-6)', () => {
     });
     expect(c4.statusCode).toBe(429);
   });
+
+  it('7. Stage-1 polish: audience enforcement, OBS scheduled webhook, thumbnailUrl, and post-stream summary', async () => {
+    const redis = redisDb.getRedisClient();
+    await redis.del(`ratelimit:live_create:${hostPublic}`).catch(() => {});
+
+    const sampleThumb =
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=';
+    const createRes = await app.inject({
+      method: 'POST',
+      url: '/live/streams',
+      headers: { Authorization: `Bearer ${tokenHostPublic}` },
+      payload: {
+        title: 'Followers Only Show',
+        category: 'music',
+        ingestType: 'rtmp',
+        audience: 'followers',
+        thumbnailUrl: sampleThumb,
+      },
+    });
+    expect(createRes.statusCode).toBe(201);
+    const { id: streamId, roomName } = createRes.json();
+
+    // OBS connects before going live -> scheduled webhook updates ingressConnected for host
+    const hookRes = await app.inject({
+      method: 'POST',
+      url: '/internal/live/webhook-room-event',
+      headers: { 'x-internal-token': env.INTERNAL_TOKEN },
+      payload: { event: 'ingress_started', roomName, participantIdentity: `ingress_${hostPublic}` },
+    });
+    expect(hookRes.statusCode).toBe(200);
+    expect(hookRes.json().handled).toBe(true);
+
+    const scheduledHostGet = await app.inject({
+      method: 'GET',
+      url: `/live/streams/${streamId}`,
+      headers: { Authorization: `Bearer ${tokenHostPublic}` },
+    });
+    expect(scheduledHostGet.statusCode).toBe(200);
+    const scheduledStream = scheduledHostGet.json().stream;
+    expect(scheduledStream.ingressConnected).toBe(true);
+    expect(scheduledStream.audience).toBe('followers');
+    expect(scheduledStream.thumbnailUrl).toBe(sampleThumb);
+
+    // Go live with notifyFollowers=false
+    const goRes = await app.inject({
+      method: 'POST',
+      url: `/live/streams/${streamId}/go-live`,
+      headers: { Authorization: `Bearer ${tokenHostPublic}` },
+      payload: { notifyFollowers: false },
+    });
+    expect(goRes.statusCode).toBe(204);
+
+    // Non-follower is blocked by audience='followers', follower can watch
+    const strangerWatch = await app.inject({
+      method: 'GET',
+      url: `/live/streams/${streamId}/watch-token`,
+      headers: { Authorization: `Bearer ${tokenStranger}` },
+    });
+    expect(strangerWatch.statusCode).toBe(403);
+    expect(strangerWatch.json().error.code).toBe('followers_only');
+
+    const followerWatch = await app.inject({
+      method: 'GET',
+      url: `/live/streams/${streamId}/watch-token`,
+      headers: { Authorization: `Bearer ${tokenFollower}` },
+    });
+    expect(followerWatch.statusCode).toBe(200);
+
+    // Chat + Redis hearts aggregate into summary
+    await app.inject({
+      method: 'POST',
+      url: `/live/streams/${streamId}/chat`,
+      headers: { Authorization: `Bearer ${tokenFollower}` },
+      payload: { body: 'Awesome stream!' },
+    });
+    await redis.set(`live:hearts:${streamId}`, '12', 'EX', 300);
+    await redis.zadd(`live:heart_senders:${streamId}`, 12, viewerFollower);
+
+    const endRes = await app.inject({
+      method: 'POST',
+      url: `/live/streams/${streamId}/end`,
+      headers: { Authorization: `Bearer ${tokenHostPublic}` },
+      payload: {},
+    });
+    expect(endRes.statusCode).toBe(204);
+
+    const postEndHostGet = await app.inject({
+      method: 'GET',
+      url: `/live/streams/${streamId}`,
+      headers: { Authorization: `Bearer ${tokenHostPublic}` },
+    });
+    expect(postEndHostGet.statusCode).toBe(200);
+    const summary = postEndHostGet.json().stream.summary;
+    expect(summary).toBeDefined();
+    expect(summary.chatMessagesCount).toBe(1);
+    expect(summary.heartsCount).toBe(12);
+    expect(summary.topSupporter?.userId).toBe(viewerFollower);
+    expect(summary.topSupporter?.hearts).toBe(12);
+  });
 });

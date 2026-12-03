@@ -10,6 +10,7 @@ import {
   getProfilesCollection,
   getFollowSourcesCollection,
   getFollowRequestsCollection,
+  getLiveStreamsCollection,
   getUnfollowEventsCollection,
   getDb,
   getMongoClient,
@@ -17,6 +18,7 @@ import {
   type ProfileDocument,
   type FollowSourceType,
 } from '../../../db/mongo.js';
+import { getRedisClient } from '../../../db/redis.js';
 import {
   SelfFollowNotAllowedError,
   BlockedError,
@@ -206,6 +208,35 @@ export class FollowService {
         at: new Date().toISOString(),
       });
       await invalidateChatPermCache(followerId);
+
+      // Notify active live stream room if the followed creator is currently live
+      try {
+        const activeLive = await getLiveStreamsCollection(this.customDb ?? getDb()).findOne({
+          hostId: followingId,
+          status: 'live',
+        });
+        if (activeLive?._id) {
+          const followerProfile = await this.getProfilesCol().findOne({ userId: followerId });
+          await getRedisClient().publish(
+            `ws:live:${String(activeLive._id)}`,
+            JSON.stringify({
+              type: 'live.new_follower',
+              payload: {
+                streamId: String(activeLive._id),
+                userId: followerId,
+                username: followerProfile?.username ?? 'user',
+                name: followerProfile?.name ?? null,
+                avatarUrl: followerProfile
+                  ? computePublicUrl(followerProfile.avatarKey, followerProfile.updatedAt)
+                  : null,
+                at: new Date().toISOString(),
+              },
+            })
+          );
+        }
+      } catch {
+        // Non-blocking live follower broadcast
+      }
     }
 
     return { status: 'following' };

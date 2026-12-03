@@ -10,6 +10,7 @@ import {
   getLiveStreamsCollection,
   getLiveStreamViewersCollection,
   getProfilesCollection,
+  type LiveStreamAudience,
   type LiveStreamCategory,
   type LiveStreamDocument,
   type LiveStreamEndReason,
@@ -22,6 +23,9 @@ import { AppError, ForbiddenError, NotFoundError } from '../../utils/errors.js';
 
 export const LIVE_HOST_GRACE_SECONDS = 60;
 const LIVE_HOST_GRACE_KEY_PREFIX = 'live:host_grace:';
+const LIVE_INGRESS_CONNECTED_KEY_PREFIX = 'live:ingress_connected:';
+const LIVE_HEARTS_KEY_PREFIX = 'live:hearts:';
+const LIVE_HEART_SENDERS_KEY_PREFIX = 'live:heart_senders:';
 export const LIVE_VIEWERS_KEY_PREFIX = 'live:viewers:';
 
 export function liveViewersKey(streamId: string): string {
@@ -32,10 +36,37 @@ export function liveHostGraceKey(streamId: string): string {
   return `${LIVE_HOST_GRACE_KEY_PREFIX}${streamId}`;
 }
 
+export function liveIngressConnectedKey(streamId: string): string {
+  return `${LIVE_INGRESS_CONNECTED_KEY_PREFIX}${streamId}`;
+}
+
+export function liveHeartsKey(streamId: string): string {
+  return `${LIVE_HEARTS_KEY_PREFIX}${streamId}`;
+}
+
+export function liveHeartSendersKey(streamId: string): string {
+  return `${LIVE_HEART_SENDERS_KEY_PREFIX}${streamId}`;
+}
+
+const THUMBNAIL_URL_REGEX = /^(https?:\/\/.+|data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+)$/i;
+
 export const createLiveStreamSchema = z.object({
   title: z.string().trim().min(1).max(100),
   category: z.enum(['gaming', 'music', 'talk', 'education', 'other']),
   ingestType: z.enum(['rtmp', 'whip']),
+  audience: z.enum(['everyone', 'followers']).default('everyone'),
+  thumbnailUrl: z
+    .string()
+    .trim()
+    .max(262144)
+    .refine((v) => THUMBNAIL_URL_REGEX.test(v), 'Invalid thumbnail URL format')
+    .nullable()
+    .optional(),
+});
+
+export const goLiveStreamSchema = z.object({
+  notifyFollowers: z.boolean().optional(),
+  testNotification: z.boolean().optional(),
 });
 
 export const endLiveStreamSchema = z.object({
@@ -66,11 +97,29 @@ export interface LiveHostSummary {
   isPrivate: boolean;
 }
 
+export interface LiveRecentViewerSummary {
+  userId: string;
+  username: string;
+  name: string | null;
+  avatarUrl: string | null;
+}
+
+export interface LiveStreamSummaryStats {
+  durationSeconds: number;
+  peakViewerCount: number;
+  chatMessagesCount: number;
+  newFollowersCount: number;
+  heartsCount: number;
+  topSupporter: (LiveRecentViewerSummary & { hearts: number }) | null;
+}
+
 export interface LiveStreamDTO {
   id: string;
   hostId: string;
   title: string;
   category: LiveStreamCategory;
+  audience: LiveStreamAudience;
+  thumbnailUrl: string | null;
   roomName: string;
   status: 'scheduled' | 'live' | 'ended';
   ingestType: LiveStreamIngestType;
@@ -84,6 +133,9 @@ export interface LiveStreamDTO {
   createdAt: string;
   host: LiveHostSummary | null;
   isFollowingHost?: boolean;
+  ingressConnected?: boolean;
+  recentViewers?: LiveRecentViewerSummary[];
+  summary?: LiveStreamSummaryStats;
   rtmpUrl?: string;
   streamKey?: string;
   whipUrl?: string;
@@ -193,19 +245,120 @@ export class LiveStreamingService {
     }
 
     const isHost = Boolean(viewerUserId && viewerUserId === doc.hostId);
+    const peakViewerCount = Math.max(doc.peakViewerCount || 0, liveViewerCount);
+
+    let ingressConnected: boolean | undefined;
+    let recentViewers: LiveRecentViewerSummary[] | undefined;
+    let summary: LiveStreamSummaryStats | undefined;
+
+    if (isHost && doc.status !== 'ended') {
+      try {
+        const flag = await getRedisClient().get(liveIngressConnectedKey(id));
+        ingressConnected = flag === '1';
+      } catch {
+        ingressConnected = false;
+      }
+    }
+
+    if (isHost && (doc.status === 'live' || doc.status === 'ended')) {
+      try {
+        const recentIds = await getRedisClient().zrevrange(liveViewersKey(id), 0, 4);
+        const filteredIds = recentIds.filter((uid) => uid && uid !== doc.hostId);
+        if (filteredIds.length > 0) {
+          const viewerProfiles = await getProfilesCollection()
+            .find({ userId: { $in: filteredIds } })
+            .toArray();
+          const vMap = new Map(viewerProfiles.map((p) => [p.userId, p]));
+          recentViewers = filteredIds
+            .map((uid) => {
+              const vp = vMap.get(uid);
+              return vp
+                ? {
+                    userId: vp.userId,
+                    username: vp.username,
+                    name: vp.name ?? null,
+                    avatarUrl: buildAvatarUrl(vp.avatarKey),
+                  }
+                : null;
+            })
+            .filter((v): v is LiveRecentViewerSummary => Boolean(v));
+        } else {
+          recentViewers = [];
+        }
+      } catch {
+        recentViewers = [];
+      }
+    }
+
+    if (doc.status === 'ended' || isHost) {
+      try {
+        const redis = getRedisClient();
+        const followFilter: Record<string, any> = { followingId: doc.hostId };
+        if (doc.startedAt) {
+          followFilter.createdAt = {
+            $gte: new Date(doc.startedAt),
+            ...(doc.endedAt ? { $lte: new Date(doc.endedAt) } : {}),
+          };
+        }
+        const [chatMessagesCount, newFollowersCount, heartsRaw, topSenderRaw] = await Promise.all([
+          getLiveStreamMessagesCollection().countDocuments({ streamId: id }),
+          getFollowsCollection().countDocuments(followFilter),
+          redis.get(liveHeartsKey(id)).catch(() => '0'),
+          redis.zrevrange(liveHeartSendersKey(id), 0, 0, 'WITHSCORES').catch(() => []),
+        ]);
+
+        let topSupporter: LiveStreamSummaryStats['topSupporter'] = null;
+        if (Array.isArray(topSenderRaw) && topSenderRaw.length >= 2) {
+          const topUid = String(topSenderRaw[0]);
+          const topScore = Math.max(0, Math.floor(Number(topSenderRaw[1]) || 0));
+          if (topUid && topScore > 0) {
+            const topProfile = await getProfilesCollection().findOne({ userId: topUid });
+            if (topProfile) {
+              topSupporter = {
+                userId: topProfile.userId,
+                username: topProfile.username,
+                name: topProfile.name ?? null,
+                avatarUrl: buildAvatarUrl(topProfile.avatarKey),
+                hearts: topScore,
+              };
+            }
+          }
+        }
+
+        summary = {
+          durationSeconds,
+          peakViewerCount,
+          chatMessagesCount,
+          newFollowersCount,
+          heartsCount: Math.max(0, Math.floor(Number(heartsRaw) || 0)),
+          topSupporter,
+        };
+      } catch {
+        summary = {
+          durationSeconds,
+          peakViewerCount,
+          chatMessagesCount: 0,
+          newFollowersCount: 0,
+          heartsCount: 0,
+          topSupporter: null,
+        };
+      }
+    }
 
     return {
       id,
       hostId: doc.hostId,
       title: doc.title,
       category: doc.category,
+      audience: doc.audience ?? 'everyone',
+      thumbnailUrl: doc.thumbnailUrl ?? null,
       roomName: doc.roomName,
       status: doc.status,
       ingestType: doc.ingestType,
       startedAt: doc.startedAt ? new Date(doc.startedAt).toISOString() : null,
       endedAt: doc.endedAt ? new Date(doc.endedAt).toISOString() : null,
       viewerCount: liveViewerCount,
-      peakViewerCount: Math.max(doc.peakViewerCount || 0, liveViewerCount),
+      peakViewerCount,
       durationSeconds,
       endedBy: doc.endedBy ?? null,
       endReason: doc.endReason ?? null,
@@ -221,6 +374,9 @@ export class LiveStreamingService {
           }
         : null,
       ...(followingSet ? { isFollowingHost: followingSet.has(doc.hostId) } : {}),
+      ...(ingressConnected !== undefined ? { ingressConnected } : {}),
+      ...(recentViewers !== undefined ? { recentViewers } : {}),
+      ...(summary !== undefined ? { summary } : {}),
       ...(isHost
         ? {
             rtmpUrl: doc.rtmpUrl,
@@ -251,23 +407,36 @@ export class LiveStreamingService {
       }
     }
 
-    if (hostProfile.isPrivate && viewerUserId !== doc.hostId) {
+    const isFollowersOnly = doc.audience === 'followers';
+    if ((hostProfile.isPrivate || isFollowersOnly) && viewerUserId !== doc.hostId) {
       if (!viewerUserId) {
-        throw new ForbiddenError('This account is private', 'private_account');
+        throw new ForbiddenError(
+          hostProfile.isPrivate ? 'This account is private' : 'Followers-only live stream',
+          hostProfile.isPrivate ? 'private_account' : 'followers_only'
+        );
       }
       const follow = await getFollowsCollection().findOne({
         followerId: viewerUserId,
         followingId: doc.hostId,
       });
       if (!follow) {
-        throw new ForbiddenError('This account is private', 'private_account');
+        throw new ForbiddenError(
+          hostProfile.isPrivate ? 'This account is private' : 'Followers-only live stream',
+          hostProfile.isPrivate ? 'private_account' : 'followers_only'
+        );
       }
     }
   }
 
   async createStream(
     hostId: string,
-    input: { title: string; category: LiveStreamCategory; ingestType: LiveStreamIngestType }
+    input: {
+      title: string;
+      category: LiveStreamCategory;
+      ingestType: LiveStreamIngestType;
+      audience?: LiveStreamAudience;
+      thumbnailUrl?: string | null;
+    }
   ): Promise<{
     id: string;
     roomName: string;
@@ -341,6 +510,8 @@ export class LiveStreamingService {
       hostId,
       title: input.title,
       category: input.category,
+      audience: input.audience ?? 'everyone',
+      thumbnailUrl: input.thumbnailUrl ?? null,
       roomName,
       status: 'scheduled',
       startedAt: null,
@@ -387,7 +558,11 @@ export class LiveStreamingService {
     };
   }
 
-  async goLive(hostId: string, streamId: string): Promise<void> {
+  async goLive(
+    hostId: string,
+    streamId: string,
+    options: { notifyFollowers?: boolean; testNotification?: boolean } = {}
+  ): Promise<void> {
     if (!ObjectId.isValid(streamId)) {
       throw new NotFoundError('Live stream not found', 'stream_not_found');
     }
@@ -432,56 +607,59 @@ export class LiveStreamingService {
     }
 
     // Notify followers via user WS channels (private accounts only notify accepted followers)
-    try {
-      const followers = await getFollowsCollection()
-        .find({ followingId: hostId })
-        .project({ followerId: 1 })
-        .toArray();
-      const followerIds = followers.map((f) => f.followerId).filter(Boolean);
-      if (followerIds.length > 0) {
-        const relDocs = await getDb()
-          .collection('relationships')
-          .find({
-            $or: [
-              { fromUserId: { $in: followerIds }, toUserId: hostId },
-              { fromUserId: hostId, toUserId: { $in: followerIds } },
-            ],
-          })
+    if (options.notifyFollowers !== false) {
+      try {
+        const followers = await getFollowsCollection()
+          .find({ followingId: hostId })
+          .project({ followerId: 1 })
           .toArray();
+        const followerIds = followers.map((f) => f.followerId).filter(Boolean);
+        if (followerIds.length > 0) {
+          const relDocs = await getDb()
+            .collection('relationships')
+            .find({
+              $or: [
+                { fromUserId: { $in: followerIds }, toUserId: hostId },
+                { fromUserId: hostId, toUserId: { $in: followerIds } },
+              ],
+            })
+            .toArray();
 
-        const suppressed = new Set<string>();
-        for (const r of relDocs) {
-          if (r.blocked) {
-            suppressed.add(r.fromUserId === hostId ? r.toUserId : r.fromUserId);
+          const suppressed = new Set<string>();
+          for (const r of relDocs) {
+            if (r.blocked) {
+              suppressed.add(r.fromUserId === hostId ? r.toUserId : r.fromUserId);
+            }
+            if (r.fromUserId !== hostId && r.mutedPosts) {
+              suppressed.add(r.fromUserId);
+            }
           }
-          if (r.fromUserId !== hostId && r.mutedPosts) {
-            suppressed.add(r.fromUserId);
-          }
+
+          const wsPayload = {
+            type: 'live.started',
+            payload: {
+              streamId,
+              hostId,
+              username: hostProfile?.username || 'user',
+              name: hostProfile?.name ?? null,
+              avatarUrl: buildAvatarUrl(hostProfile?.avatarKey),
+              verified: Boolean(hostProfile?.verified),
+              title: doc.title,
+              category: doc.category,
+              isTest: Boolean(options.testNotification),
+              at: startedAt.toISOString(),
+            },
+          };
+
+          await Promise.all(
+            followerIds
+              .filter((fid) => !suppressed.has(fid))
+              .map((fid) => this.publisher.publishToUserWs(fid, wsPayload))
+          );
         }
-
-        const wsPayload = {
-          type: 'live.started',
-          payload: {
-            streamId,
-            hostId,
-            username: hostProfile?.username || 'user',
-            name: hostProfile?.name ?? null,
-            avatarUrl: buildAvatarUrl(hostProfile?.avatarKey),
-            verified: Boolean(hostProfile?.verified),
-            title: doc.title,
-            category: doc.category,
-            at: startedAt.toISOString(),
-          },
-        };
-
-        await Promise.all(
-          followerIds
-            .filter((fid) => !suppressed.has(fid))
-            .map((fid) => this.publisher.publishToUserWs(fid, wsPayload))
-        );
+      } catch {
+        // Non-fatal follower notification error
       }
-    } catch {
-      // Non-fatal follower notification error
     }
   }
 
@@ -534,7 +712,9 @@ export class LiveStreamingService {
     );
 
     const redis = getRedisClient();
-    await redis.del(liveViewersKey(streamId), liveHostGraceKey(streamId)).catch(() => {});
+    await redis
+      .del(liveViewersKey(streamId), liveHostGraceKey(streamId), liveIngressConnectedKey(streamId))
+      .catch(() => {});
 
     const roomSvc = this.getRoomService();
     if (roomSvc) {
@@ -606,7 +786,7 @@ export class LiveStreamingService {
       const hp = profileMap.get(d.hostId);
       if (!hp || hp.isBanned) return false;
       if (blockedIds.has(d.hostId)) return false;
-      if (hp.isPrivate && params.viewerUserId !== d.hostId && !followingSet.has(d.hostId)) {
+      if ((hp.isPrivate || d.audience === 'followers') && params.viewerUserId !== d.hostId && !followingSet.has(d.hostId)) {
         return false;
       }
       return true;
@@ -715,6 +895,17 @@ export class LiveStreamingService {
     }
 
     await this.ensureViewerCanAccessStream(doc, userId);
+
+    if (userId !== doc.hostId) {
+      const hostMute = await getDb().collection('relationships').findOne({
+        fromUserId: doc.hostId,
+        toUserId: userId,
+        $or: [{ blocked: true }, { mutedMessages: true }],
+      });
+      if (hostMute) {
+        throw new ForbiddenError('You have been muted by the host in this stream', 'muted_in_stream');
+      }
+    }
 
     const profile = await getProfilesCollection().findOne({ userId });
     if (!profile || profile.isBanned) {
@@ -891,7 +1082,11 @@ export class LiveStreamingService {
     }
 
     const col = getLiveStreamsCollection();
-    const doc = await col.findOne({ roomName: input.roomName, status: 'live' });
+    const isIngressEvent = input.event === 'ingress_started' || input.event === 'ingress_ended';
+    const doc = await col.findOne({
+      roomName: input.roomName,
+      status: isIngressEvent ? { $in: ['scheduled', 'live'] } : 'live',
+    });
     if (!doc) {
       return { handled: false };
     }
@@ -905,6 +1100,7 @@ export class LiveStreamingService {
     switch (input.event) {
       case 'ingress_started':
         await redis.del(liveHostGraceKey(streamId)).catch(() => {});
+        await redis.set(liveIngressConnectedKey(streamId), '1', 'EX', 60 * 60 * 12).catch(() => {});
         return { handled: true };
 
       case 'participant_joined':
@@ -928,14 +1124,17 @@ export class LiveStreamingService {
         return { handled: true };
 
       case 'ingress_ended':
-        await redis
-          .set(
-            liveHostGraceKey(streamId),
-            String(Date.now()),
-            'EX',
-            LIVE_HOST_GRACE_SECONDS + 300
-          )
-          .catch(() => {});
+        await redis.del(liveIngressConnectedKey(streamId)).catch(() => {});
+        if (doc.status === 'live') {
+          await redis
+            .set(
+              liveHostGraceKey(streamId),
+              String(Date.now()),
+              'EX',
+              LIVE_HOST_GRACE_SECONDS + 300
+            )
+            .catch(() => {});
+        }
         return { handled: true };
 
       case 'room_finished': {
