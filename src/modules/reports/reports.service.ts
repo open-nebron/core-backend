@@ -308,7 +308,21 @@ export class ReportsService {
           );
           if (res.ok) {
             const data = (await res.json()) as any;
-            targetContent = data.message;
+            const msg = data.message;
+            if (msg?.encrypted) {
+              targetContent = {
+                id: msg.id,
+                conversationId: msg.conversationId,
+                senderId: msg.senderId,
+                createdAt: msg.createdAt,
+                deleted: Boolean(msg.deleted),
+                encrypted: true,
+                body: '[Encrypted message — content not available to server]',
+                placeholder: '[encrypted]',
+              };
+            } else {
+              targetContent = msg;
+            }
           }
         } catch {
           targetContent = { id: messageId, conversationId };
