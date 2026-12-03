@@ -5,6 +5,8 @@ import fastify, { type FastifyInstance } from 'fastify';
 import type { Db, MongoClient } from 'mongodb';
 import { ObjectId } from 'mongodb';
 import { buildLiveRoutes } from '../../src/modules/live/live.routes.js';
+import { analyticsRoutes } from '../../src/modules/analytics/analytics.routes.js';
+import { searchRoutes } from '../../src/modules/search/index.js';
 import {
   liveHostGraceKey,
   liveViewersKey,
@@ -122,6 +124,8 @@ describe('Live Streaming (V6-6)', () => {
     app = fastify();
     app.setErrorHandler(fastifyErrorHandler);
     await app.register(buildLiveRoutes(service));
+    await app.register(analyticsRoutes);
+    await app.register(searchRoutes);
     await app.ready();
   });
 
@@ -656,5 +660,43 @@ describe('Live Streaming (V6-6)', () => {
     expect(summary.heartsCount).toBe(12);
     expect(summary.topSupporter?.userId).toBe(viewerFollower);
     expect(summary.topSupporter?.hearts).toBe(12);
+
+    // Stage 3: creator live analytics & search?type=live coverage
+    const creatorLiveStats = await app.inject({
+      method: 'GET',
+      url: '/analytics/me/live?period=30d',
+      headers: { Authorization: `Bearer ${tokenHostPublic}` },
+    });
+    expect(creatorLiveStats.statusCode).toBe(200);
+    const liveAnalyticsBody = creatorLiveStats.json();
+    expect(liveAnalyticsBody.summary.totalStreams).toBeGreaterThanOrEqual(1);
+    expect(liveAnalyticsBody.streams.some((s: any) => s.id === streamId)).toBe(true);
+
+    // Start a temporary live stream to verify /search/social?type=live
+    await redis.del(`ratelimit:live_create:${hostPublic}`).catch(() => {});
+    const searchCreate = await app.inject({
+      method: 'POST',
+      url: '/live/streams',
+      headers: { Authorization: `Bearer ${tokenHostPublic}` },
+      payload: { title: 'UniqueStage3SearchQueryStream', category: 'talk', ingestType: 'rtmp' },
+    });
+    expect(searchCreate.statusCode).toBe(201);
+    const searchStreamId = searchCreate.json().id;
+    await app.inject({
+      method: 'POST',
+      url: `/live/streams/${searchStreamId}/go-live`,
+      headers: { Authorization: `Bearer ${tokenHostPublic}` },
+      payload: { notifyFollowers: false },
+    });
+
+    const searchLiveRes = await app.inject({
+      method: 'GET',
+      url: '/search/social?q=UniqueStage3Search&type=live',
+      headers: { Authorization: `Bearer ${tokenFollower}` },
+    });
+    expect(searchLiveRes.statusCode).toBe(200);
+    expect(searchLiveRes.json().items.some((i: any) => i.id === searchStreamId)).toBe(true);
+
+    await service.endStream(hostPublic, searchStreamId, 'host_ended');
   });
 });

@@ -11,6 +11,9 @@ import {
   getFollowSourcesCollection,
   getFollowsCollection,
   getImpressionsCollection,
+  getLiveStreamMessagesCollection,
+  getLiveStreamsCollection,
+  getLiveStreamViewersCollection,
   getPostsCollection,
   getProfileVisitsCollection,
   getProfilesCollection,
@@ -1890,6 +1893,191 @@ export class AnalyticsService {
       reels,
       stories,
       hashtags: hashtagsRes.hashtags,
+    };
+  }
+
+  async getCreatorLiveAnalytics(
+    creatorId: string,
+    periodOrSpec: AnalyticsRangeSpec = '30d'
+  ): Promise<{
+    period: string;
+    streams: Array<{
+      id: string;
+      title: string;
+      category: string;
+      status: string;
+      startedAt: string | null;
+      endedAt: string | null;
+      durationSeconds: number;
+      peakViewerCount: number;
+      avgViewerCount: number;
+      uniqueViewersCount: number;
+      totalWatchSeconds: number;
+      chatMessagesCount: number;
+      heartsCount: number;
+      newFollowersCount: number;
+    }>;
+    summary: {
+      totalStreams: number;
+      totalWatchSeconds: number;
+      peakViewersAllTime: number;
+      totalHearts: number;
+      totalChatMessages: number;
+      bestStreamThisMonth: { id: string; title: string; peakViewerCount: number } | null;
+    };
+    timeline: Array<{
+      streamId: string;
+      dateLabel: string;
+      peakViewers: number;
+      avgViewers: number;
+      watchMinutes: number;
+    }>;
+  }> {
+    const database = this.db();
+    const range = getPeriodRange(periodOrSpec, new Date());
+    const startAt = new Date(range.start);
+    const endAt = new Date(range.end);
+
+    const streamDocs = await getLiveStreamsCollection(database)
+      .find({
+        hostId: creatorId,
+        status: { $in: ['live', 'ended'] },
+        createdAt: { $gte: startAt, $lte: endAt },
+      })
+      .sort({ startedAt: -1, createdAt: -1 })
+      .limit(50)
+      .toArray();
+
+    const streamIds = streamDocs.map((d) => String(d._id));
+    const redis = this.redis();
+
+    const [viewerRows, chatAgg, monthStreams] = await Promise.all([
+      streamIds.length > 0
+        ? getLiveStreamViewersCollection(database)
+            .find({ streamId: { $in: streamIds } })
+            .toArray()
+        : Promise.resolve([]),
+      streamIds.length > 0
+        ? getLiveStreamMessagesCollection(database)
+            .aggregate<{ _id: string; count: number }>([
+              { $match: { streamId: { $in: streamIds } } },
+              { $group: { _id: '$streamId', count: { $sum: 1 } } },
+            ])
+            .toArray()
+        : Promise.resolve([]),
+      getLiveStreamsCollection(database)
+        .find({
+          hostId: creatorId,
+          status: { $in: ['live', 'ended'] },
+          createdAt: { $gte: new Date(Date.now() - 30 * 86400 * 1000) },
+        })
+        .sort({ peakViewerCount: -1 })
+        .limit(1)
+        .toArray(),
+    ]);
+
+    const chatCountMap = new Map(chatAgg.map((c) => [c._id, c.count]));
+    const viewersByStream = new Map<string, typeof viewerRows>();
+    for (const v of viewerRows) {
+      const list = viewersByStream.get(v.streamId) ?? [];
+      list.push(v);
+      viewersByStream.set(v.streamId, list);
+    }
+
+    const streams = await Promise.all(
+      streamDocs.map(async (doc) => {
+        const id = String(doc._id);
+        const startMs = doc.startedAt ? new Date(doc.startedAt).getTime() : doc.createdAt.getTime();
+        const endMs = doc.endedAt ? new Date(doc.endedAt).getTime() : Date.now();
+        const durationSeconds = Math.max(0, Math.floor((endMs - startMs) / 1000));
+
+        const sViewers = viewersByStream.get(id) ?? [];
+        const uniqueViewersCount = new Set(sViewers.map((v) => v.userId)).size;
+
+        let totalWatchSeconds = 0;
+        for (const sv of sViewers) {
+          const jMs = new Date(sv.joinedAt).getTime();
+          const lMs = sv.leftAt ? new Date(sv.leftAt).getTime() : endMs;
+          totalWatchSeconds += Math.max(30, Math.floor((lMs - jMs) / 1000));
+        }
+        if (totalWatchSeconds === 0 && (doc.peakViewerCount || 0) > 0 && durationSeconds > 0) {
+          totalWatchSeconds = Math.round((doc.peakViewerCount || 0) * Math.min(durationSeconds, 600) * 0.6);
+        }
+
+        const avgViewerCount =
+          durationSeconds > 0
+            ? Number((totalWatchSeconds / Math.max(60, durationSeconds)).toFixed(1))
+            : doc.peakViewerCount || 0;
+
+        const [heartsRaw, newFollowersCount] = await Promise.all([
+          redis.get(`live:hearts:${id}`).catch(() => '0'),
+          doc.startedAt
+            ? getFollowsCollection(database).countDocuments({
+                followingId: creatorId,
+                createdAt: {
+                  $gte: new Date(doc.startedAt),
+                  ...(doc.endedAt ? { $lte: new Date(doc.endedAt) } : {}),
+                },
+              })
+            : Promise.resolve(0),
+        ]);
+
+        return {
+          id,
+          title: doc.title,
+          category: doc.category,
+          status: doc.status,
+          startedAt: doc.startedAt ? new Date(doc.startedAt).toISOString() : null,
+          endedAt: doc.endedAt ? new Date(doc.endedAt).toISOString() : null,
+          durationSeconds,
+          peakViewerCount: doc.peakViewerCount || doc.viewerCount || 0,
+          avgViewerCount,
+          uniqueViewersCount,
+          totalWatchSeconds,
+          chatMessagesCount: chatCountMap.get(id) ?? 0,
+          heartsCount: Math.max(0, Math.floor(Number(heartsRaw) || 0)),
+          newFollowersCount,
+        };
+      })
+    );
+
+    const bestDoc = monthStreams[0];
+    const bestStreamThisMonth = bestDoc
+      ? {
+          id: String(bestDoc._id),
+          title: bestDoc.title,
+          peakViewerCount: bestDoc.peakViewerCount || bestDoc.viewerCount || 0,
+        }
+      : null;
+
+    const totalWatchSeconds = streams.reduce((acc, s) => acc + s.totalWatchSeconds, 0);
+    const peakViewersAllTime = streams.reduce(
+      (max, s) => Math.max(max, s.peakViewerCount),
+      0
+    );
+    const totalHearts = streams.reduce((acc, s) => acc + s.heartsCount, 0);
+    const totalChatMessages = streams.reduce((acc, s) => acc + s.chatMessagesCount, 0);
+
+    const timeline = [...streams].reverse().map((s) => ({
+      streamId: s.id,
+      dateLabel: (s.startedAt || s.endedAt || new Date().toISOString()).slice(5, 10),
+      peakViewers: s.peakViewerCount,
+      avgViewers: s.avgViewerCount,
+      watchMinutes: Math.round(s.totalWatchSeconds / 60),
+    }));
+
+    return {
+      period: range.period,
+      streams,
+      summary: {
+        totalStreams: streams.length,
+        totalWatchSeconds,
+        peakViewersAllTime,
+        totalHearts,
+        totalChatMessages,
+        bestStreamThisMonth,
+      },
+      timeline,
     };
   }
 }

@@ -2,7 +2,14 @@ import type { FastifyInstance, FastifyPluginAsync, FastifyReply, FastifyRequest 
 import { ObjectId } from 'mongodb';
 import { z } from 'zod';
 import { authenticateRequest } from '../../auth/hook.js';
-import { getFollowsCollection, getPostsCollection, getProfilesCollection, getReelsCollection } from '../../db/mongo.js';
+import {
+  getFollowsCollection,
+  getLiveStreamsCollection,
+  getPostsCollection,
+  getProfilesCollection,
+  getReelsCollection,
+} from '../../db/mongo.js';
+import { computePublicUrl } from '../../lib/r2.js';
 import { getBlockedUserIds } from '../social/block-filter.js';
 import { isViewerAdmin } from '../privacy/visibility.js';
 import { defaultHashtagModerationService } from '../social/hashtags/moderation.service.js';
@@ -10,9 +17,13 @@ import { defaultPostService } from '../social/posts/service.js';
 import { defaultReelsService } from '../reels/reels.service.js';
 import { defaultSocialSearchService } from './meili.service.js';
 
+function escapeSearchRegex(input: string): string {
+  return input.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
 const socialSearchQuerySchema = z.object({
   q: z.string().trim().min(1).max(100),
-  type: z.enum(['posts', 'reels']).default('posts'),
+  type: z.enum(['posts', 'reels', 'live']).default('posts'),
   limit: z.coerce.number().int().min(1).max(50).default(20),
 });
 
@@ -29,7 +40,7 @@ export const searchRoutes: FastifyPluginAsync = async (app: FastifyInstance) => 
           required: ['q'],
           properties: {
             q: { type: 'string', minLength: 1, maxLength: 100 },
-            type: { type: 'string', enum: ['posts', 'reels'], default: 'posts' },
+            type: { type: 'string', enum: ['posts', 'reels', 'live'], default: 'posts' },
             limit: { type: 'integer', minimum: 1, maximum: 50, default: 20 },
           },
         },
@@ -65,6 +76,60 @@ export const searchRoutes: FastifyPluginAsync = async (app: FastifyInstance) => 
             excludeAuthorIds.add(p.userId);
           }
         }
+      }
+
+      if (type === 'live') {
+        const followingSet = new Set(viewerFollows.map((f) => f.followingId));
+        const liveDocs = await getLiveStreamsCollection()
+          .find({
+            status: 'live',
+            hostId: { $nin: Array.from(excludeAuthorIds) },
+            title: { $regex: escapeSearchRegex(q), $options: 'i' },
+          })
+          .sort({ viewerCount: -1, startedAt: -1 })
+          .limit(limit * 2)
+          .toArray();
+
+        const visibleDocs = liveDocs
+          .filter(
+            (d) =>
+              d.audience !== 'followers' ||
+              d.hostId === viewerId ||
+              followingSet.has(d.hostId)
+          )
+          .slice(0, limit);
+
+        const hostIds = Array.from(new Set(visibleDocs.map((d) => d.hostId)));
+        const hostProfiles =
+          hostIds.length > 0
+            ? await getProfilesCollection().find({ userId: { $in: hostIds } }).toArray()
+            : [];
+        const hMap = new Map(hostProfiles.map((p) => [p.userId, p]));
+
+        const items = visibleDocs.map((d) => {
+          const hp = hMap.get(d.hostId);
+          return {
+            id: String(d._id),
+            hostId: d.hostId,
+            title: d.title,
+            category: d.category,
+            audience: d.audience ?? 'everyone',
+            thumbnailUrl: d.thumbnailUrl ?? null,
+            status: d.status,
+            viewerCount: d.viewerCount || 0,
+            startedAt: d.startedAt ? new Date(d.startedAt).toISOString() : null,
+            host: hp
+              ? {
+                  userId: hp.userId,
+                  username: hp.username,
+                  name: hp.name ?? null,
+                  avatarUrl: hp.avatarKey ? computePublicUrl(hp.avatarKey, hp.updatedAt) : null,
+                  verified: Boolean(hp.verified),
+                }
+              : null,
+          };
+        });
+        return reply.status(200).send({ query: q, type, items });
       }
 
       if (type === 'posts') {

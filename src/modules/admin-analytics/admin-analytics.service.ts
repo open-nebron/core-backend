@@ -11,6 +11,7 @@ import {
   getEngagementEventsCollection,
   getFollowSourcesCollection,
   getImpressionsCollection,
+  getLiveStreamsCollection,
   getPlatformDailyStatsCollection,
   getPostLikesCollection,
   getPostsCollection,
@@ -1382,6 +1383,70 @@ export class AdminAnalyticsService {
     const r = this.redis();
     const nowMs = Date.now();
 
+    const database = this.db();
+    const startOfToday = new Date();
+    startOfToday.setUTCHours(0, 0, 0, 0);
+    const startOfWeek = new Date(Date.now() - 7 * 86400 * 1000);
+
+    let liveStreamsStats: {
+      streamsToday: number;
+      streamsThisWeek: number;
+      activeStreamsNow: number;
+      avgDurationSeconds: number;
+      totalWatchHours: number;
+      topCategories: Array<{ category: string; count: number }>;
+    } = {
+      streamsToday: 0,
+      streamsThisWeek: 0,
+      activeStreamsNow: 0,
+      avgDurationSeconds: 0,
+      totalWatchHours: 0,
+      topCategories: [],
+    };
+
+    try {
+      const liveCol = getLiveStreamsCollection(database);
+      const [todayCount, weekDocs, activeCount, categoryAgg] = await Promise.all([
+        liveCol.countDocuments({
+          createdAt: { $gte: startOfToday },
+          status: { $in: ['live', 'ended'] },
+        }),
+        liveCol
+          .find({ createdAt: { $gte: startOfWeek }, status: { $in: ['live', 'ended'] } })
+          .toArray(),
+        liveCol.countDocuments({ status: 'live' }),
+        liveCol
+          .aggregate<{ _id: string; count: number }>([
+            { $match: { createdAt: { $gte: startOfWeek }, status: { $in: ['live', 'ended'] } } },
+            { $group: { _id: '$category', count: { $sum: 1 } } },
+            { $sort: { count: -1 } },
+            { $limit: 5 },
+          ])
+          .toArray(),
+      ]);
+
+      let sumDur = 0;
+      let watchSecs = 0;
+      for (const s of weekDocs) {
+        const stMs = s.startedAt ? new Date(s.startedAt).getTime() : new Date(s.createdAt).getTime();
+        const enMs = s.endedAt ? new Date(s.endedAt).getTime() : nowMs;
+        const dur = Math.max(0, Math.floor((enMs - stMs) / 1000));
+        sumDur += dur;
+        watchSecs += Math.round((s.peakViewerCount || s.viewerCount || 0) * Math.min(dur, 3600) * 0.5);
+      }
+
+      liveStreamsStats = {
+        streamsToday: todayCount,
+        streamsThisWeek: weekDocs.length,
+        activeStreamsNow: activeCount,
+        avgDurationSeconds: weekDocs.length > 0 ? Math.round(sumDur / weekDocs.length) : 0,
+        totalWatchHours: Number((watchSecs / 3600).toFixed(2)),
+        topCategories: categoryAgg.map((c) => ({ category: c._id || 'other', count: c.count })),
+      };
+    } catch {
+      // Non-blocking fallback
+    }
+
     try {
       await Promise.all([
         r.zremrangebyscore('live:active_conversations', '-inf', nowMs - 300_000),
@@ -1404,6 +1469,7 @@ export class AdminAnalyticsService {
         activeCalls: Math.max(0, Number(activeCallsRaw ?? 0) || 0),
         messagesLastMinute: Math.max(0, messagesLastMinute),
         signupsLastHour: Math.max(0, signupsLastHour),
+        liveStreams: liveStreamsStats,
         timestamp: new Date(nowMs).toISOString(),
       };
     } catch {
@@ -1413,6 +1479,7 @@ export class AdminAnalyticsService {
         activeCalls: 0,
         messagesLastMinute: 0,
         signupsLastHour: 0,
+        liveStreams: liveStreamsStats,
         timestamp: new Date(nowMs).toISOString(),
       };
     }

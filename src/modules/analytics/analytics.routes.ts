@@ -749,4 +749,44 @@ export const analyticsRoutes: FastifyPluginAsync = async (app: FastifyInstance) 
         .send(pdfBuffer);
     }
   );
+
+  app.get(
+    '/analytics/me/live',
+    {
+      preHandler: [authenticateRequest],
+      schema: {
+        description: 'Get creator live stream analytics metrics and timeline',
+        tags: ['Analytics'],
+      },
+    },
+    async (request: FastifyRequest, reply: FastifyReply) => {
+      const { period, from, to } = analyticsPeriodQuerySchema.parse(request.query);
+      const data = await defaultAnalyticsService.getCreatorLiveAnalytics(request.user.userId, {
+        period,
+        from,
+        to,
+      });
+      return reply.status(200).send(data);
+    }
+  );
+
+  app.get(
+    '/analytics/live',
+    {
+      preHandler: [authenticateRequest],
+      schema: {
+        description: 'Alias for creator live stream analytics metrics and timeline',
+        tags: ['Analytics'],
+      },
+    },
+    async (request: FastifyRequest, reply: FastifyReply) => {
+      const { period, from, to } = analyticsPeriodQuerySchema.parse(request.query);
+      const data = await defaultAnalyticsService.getCreatorLiveAnalytics(request.user.userId, {
+        period,
+        from,
+        to,
+      });
+      return reply.status(200).send(data);
+    }
+  );
 };
