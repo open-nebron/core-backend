@@ -7,6 +7,8 @@ import {
   type UserKeyDocument,
 } from '../../db/mongo.js';
 import { ConflictError, NotFoundError } from '../../utils/errors.js';
+import { env } from '../../config/env.js';
+import { getRedisClient } from '../../db/redis.js';
 
 const signedPreKeySchema = z.object({
   id: z.number().int().nonnegative(),
@@ -62,7 +64,43 @@ export interface PublicDeviceKeyBundle {
 
 const PREKEY_FETCH_SLICE_LIMIT = 10;
 
+export interface RegisteredDeviceSummary {
+  deviceId: string;
+  registrationId: number;
+  identityPublicKey: string;
+  preKeyCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export class KeysService {
+  private async emitDeviceEvent(
+    wsType: 'device_added' | 'device_removed',
+    streamType: 'keys.device_added' | 'keys.device_removed',
+    payload: Record<string, unknown>
+  ): Promise<void> {
+    try {
+      const redis = getRedisClient();
+      const userId = String(payload.userId || '');
+      if (userId) {
+        await redis.publish(
+          `ws:user:${userId}`,
+          JSON.stringify({ type: wsType, payload })
+        );
+      }
+      await redis.xadd(
+        env.EVENTS_STREAM,
+        '*',
+        'type',
+        streamType,
+        'payload',
+        JSON.stringify(payload)
+      );
+    } catch {
+      // Non-fatal if Redis is unavailable during unit tests
+    }
+  }
+
   private dedupePreKeys(keys: OneTimePreKeyData[]): OneTimePreKeyData[] {
     const seen = new Set<number>();
     const unique: OneTimePreKeyData[] = [];
@@ -83,7 +121,7 @@ export class KeysService {
     const now = new Date();
     const dedupedPreKeys = this.dedupePreKeys(input.oneTimePreKeys);
 
-    await col.updateOne(
+    const res = await col.updateOne(
       { userId, deviceId: input.deviceId },
       {
         $set: {
@@ -102,6 +140,16 @@ export class KeysService {
       },
       { upsert: true }
     );
+
+    if (res.upsertedCount > 0) {
+      await this.emitDeviceEvent('device_added', 'keys.device_added', {
+        userId,
+        deviceId: input.deviceId,
+        identityPublicKey: input.identityPublicKey,
+        registrationId: input.registrationId,
+        createdAt: now.toISOString(),
+      });
+    }
   }
 
   /**
@@ -184,6 +232,43 @@ export class KeysService {
         $set: { updatedAt: new Date() },
       }
     );
+  }
+
+  /**
+   * Lists the caller's registered E2E devices with key pool counts and timestamps.
+   */
+  async listOwnDevices(
+    userId: string
+  ): Promise<{ devices: RegisteredDeviceSummary[] }> {
+    const col = getUserKeysCollection();
+    const docs = await col.find({ userId }).sort({ createdAt: 1 }).toArray();
+    return {
+      devices: docs.map((doc: UserKeyDocument) => ({
+        deviceId: doc.deviceId,
+        registrationId: doc.registrationId,
+        identityPublicKey: doc.identityPublicKey,
+        preKeyCount: (doc.oneTimePreKeys || []).length,
+        createdAt: doc.createdAt.toISOString(),
+        updatedAt: doc.updatedAt.toISOString(),
+      })),
+    };
+  }
+
+  /**
+   * Unlinks and removes a registered E2E device bundle for the authenticated user.
+   */
+  async removeDevice(userId: string, deviceId: string): Promise<void> {
+    const col = getUserKeysCollection();
+    const deleted = await col.deleteOne({ userId, deviceId });
+    if (deleted.deletedCount === 0) {
+      throw new NotFoundError('Device key bundle not found', 'key_bundle_not_found');
+    }
+
+    await this.emitDeviceEvent('device_removed', 'keys.device_removed', {
+      userId,
+      deviceId,
+      removedAt: new Date().toISOString(),
+    });
   }
 }
 

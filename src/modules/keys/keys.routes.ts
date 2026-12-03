@@ -39,6 +39,22 @@ export function buildKeysRoutes(service: KeysService = defaultKeysService): Fast
       }
     );
 
+    // GET /keys/me/devices
+    app.get(
+      '/keys/me/devices',
+      {
+        preHandler: [authenticateRequest, keysGetRateLimiter],
+        schema: {
+          description: 'List registered E2E encryption devices for the current user',
+          tags: ['Keys'],
+        },
+      },
+      async (request, reply) => {
+        const result = await service.listOwnDevices(request.user.userId);
+        return reply.status(200).send(result);
+      }
+    );
+
     // GET /keys/:userId
     app.get<{ Params: { userId: string } }>(
       '/keys/:userId',
@@ -111,6 +127,32 @@ export function buildKeysRoutes(service: KeysService = defaultKeysService): Fast
       async (request, reply) => {
         const body = replenishKeysBodySchema.parse(request.body ?? {});
         await service.replenishKeys(request.user.userId, body);
+        return reply.status(204).send();
+      }
+    );
+
+    // DELETE /keys/devices/:deviceId
+    app.delete<{ Params: { deviceId: string } }>(
+      '/keys/devices/:deviceId',
+      {
+        preHandler: [authenticateRequest, keysPublishRateLimiter],
+        schema: {
+          description: 'Remove/unlink a registered E2E encryption device',
+          tags: ['Keys'],
+          params: {
+            type: 'object',
+            required: ['deviceId'],
+            properties: {
+              deviceId: { type: 'string' },
+            },
+          },
+          response: {
+            204: { type: 'null' },
+          },
+        },
+      },
+      async (request, reply) => {
+        await service.removeDevice(request.user.userId, request.params.deviceId);
         return reply.status(204).send();
       }
     );

@@ -351,4 +351,81 @@ describe('Keys Module E2E-1 (Key Server & Identity Registration)', () => {
     expect(missingReplenish.statusCode).toBe(404);
     expect(missingReplenish.json().error.code).toBe('key_bundle_not_found');
   });
+
+  it('9. Emits device_added on new device publish, lists own devices, and removes device with device_removed', async () => {
+    const sub = redisDb.getRedisClient().duplicate();
+    const receivedEvents: any[] = [];
+    await sub.subscribe(`ws:user:${userAlice}`);
+    sub.on('message', (_ch, msg) => {
+      try {
+        receivedEvents.push(JSON.parse(msg));
+      } catch {
+        // ignore
+      }
+    });
+
+    const pub1 = await app.inject({
+      method: 'POST',
+      url: '/keys/publish',
+      headers: { authorization: `Bearer ${tokenAlice}` },
+      payload: makeBundlePayload('alice-phone', 1, 10),
+    });
+    expect(pub1.statusCode).toBe(204);
+
+    // Republishing same device should not re-emit device_added
+    const pub1Again = await app.inject({
+      method: 'POST',
+      url: '/keys/publish',
+      headers: { authorization: `Bearer ${tokenAlice}` },
+      payload: makeBundlePayload('alice-phone', 11, 10),
+    });
+    expect(pub1Again.statusCode).toBe(204);
+
+    const pub2 = await app.inject({
+      method: 'POST',
+      url: '/keys/publish',
+      headers: { authorization: `Bearer ${tokenAlice}` },
+      payload: makeBundlePayload('alice-laptop', 21, 10),
+    });
+    expect(pub2.statusCode).toBe(204);
+
+    const listOwn = await app.inject({
+      method: 'GET',
+      url: '/keys/me/devices',
+      headers: { authorization: `Bearer ${tokenAlice}` },
+    });
+    expect(listOwn.statusCode).toBe(200);
+    expect(listOwn.json().devices.map((d: any) => d.deviceId)).toEqual([
+      'alice-phone',
+      'alice-laptop',
+    ]);
+
+    const delRes = await app.inject({
+      method: 'DELETE',
+      url: '/keys/devices/alice-laptop',
+      headers: { authorization: `Bearer ${tokenAlice}` },
+    });
+    expect(delRes.statusCode).toBe(204);
+
+    const afterDelete = await app.inject({
+      method: 'GET',
+      url: `/keys/${userAlice}`,
+      headers: { authorization: `Bearer ${tokenBob}` },
+    });
+    expect(afterDelete.statusCode).toBe(200);
+    expect(afterDelete.json().devices.map((d: any) => d.deviceId)).toEqual(['alice-phone']);
+
+    await new Promise((r) => setTimeout(r, 80));
+    await sub.quit();
+
+    const addedIds = receivedEvents
+      .filter((e) => e.type === 'device_added')
+      .map((e) => e.payload.deviceId);
+    const removedIds = receivedEvents
+      .filter((e) => e.type === 'device_removed')
+      .map((e) => e.payload.deviceId);
+
+    expect(addedIds).toEqual(['alice-phone', 'alice-laptop']);
+    expect(removedIds).toEqual(['alice-laptop']);
+  });
 });
