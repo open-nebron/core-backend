@@ -7,7 +7,8 @@ import {
   defaultRelationshipEventPublisher,
 } from './events.js';
 import type { MuteInput } from './validate.js';
-import { getProfilesCollection } from '../../db/mongo.js';
+import { getLiveStreamsCollection, getProfilesCollection } from '../../db/mongo.js';
+import { getRedisClient } from '../../db/redis.js';
 import { computePublicUrl } from '../../lib/r2.js';
 
 export interface BlockedUserItem {
@@ -46,6 +47,37 @@ export class RelationshipService {
     this.publisher = publisher ?? defaultRelationshipEventPublisher;
   }
 
+  private async notifyActiveLiveModeration(
+    hostUserId: string,
+    targetUserId: string,
+    action: 'muted' | 'banned' | 'unmuted',
+    muteUntil: string | null = null
+  ): Promise<void> {
+    try {
+      const activeLive = await getLiveStreamsCollection().findOne({
+        hostId: hostUserId,
+        status: 'live',
+      });
+      if (!activeLive?._id) return;
+      const streamId = String(activeLive._id);
+      await getRedisClient().publish(
+        `ws:live:${streamId}`,
+        JSON.stringify({
+          type: 'live.moderation',
+          payload: {
+            streamId,
+            targetUserId,
+            action,
+            muteUntil,
+            at: new Date().toISOString(),
+          },
+        })
+      );
+    } catch {
+      // Non-blocking WS broadcast
+    }
+  }
+
   async blockUser(fromUserId: string, toUserId: string): Promise<void> {
     await this.repo.upsertBlock(fromUserId, toUserId, true);
     await this.publisher.publishBlocked({
@@ -53,6 +85,7 @@ export class RelationshipService {
       toUserId,
       at: new Date().toISOString(),
     });
+    await this.notifyActiveLiveModeration(fromUserId, toUserId, 'banned');
   }
 
   async unblockUser(fromUserId: string, toUserId: string): Promise<void> {
@@ -99,6 +132,10 @@ export class RelationshipService {
       at: new Date().toISOString(),
     });
 
+    if (messages) {
+      await this.notifyActiveLiveModeration(fromUserId, toUserId, 'muted', muteState.until);
+    }
+
     return muteState;
   }
 
@@ -109,6 +146,7 @@ export class RelationshipService {
       toUserId,
       at: new Date().toISOString(),
     });
+    await this.notifyActiveLiveModeration(fromUserId, toUserId, 'unmuted');
   }
 
   async getBlockedList(fromUserId: string): Promise<BlockedUserItem[]> {

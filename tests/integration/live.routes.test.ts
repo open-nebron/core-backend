@@ -596,6 +596,46 @@ describe('Live Streaming (V6-6)', () => {
     await redis.set(`live:hearts:${streamId}`, '12', 'EX', 300);
     await redis.zadd(`live:heart_senders:${streamId}`, 12, viewerFollower);
 
+    // Host mutes follower in relationships -> follower sees isMutedInChat and cannot post chat
+    await mongoDb.getDb().collection('relationships').updateOne(
+      { fromUserId: hostPublic, toUserId: viewerFollower },
+      {
+        $set: {
+          fromUserId: hostPublic,
+          toUserId: viewerFollower,
+          blocked: false,
+          muteMessages: true,
+          muteCalls: false,
+          muteUntil: new Date(Date.now() + 10 * 60 * 1000),
+        },
+      },
+      { upsert: true }
+    );
+
+    const mutedView = await app.inject({
+      method: 'GET',
+      url: `/live/streams/${streamId}`,
+      headers: { Authorization: `Bearer ${tokenFollower}` },
+    });
+    expect(mutedView.statusCode).toBe(200);
+    expect(mutedView.json().stream.isMutedInChat).toBe(true);
+    expect(mutedView.json().stream.isFollowingHost).toBe(true);
+
+    const mutedChatAttempt = await app.inject({
+      method: 'POST',
+      url: `/live/streams/${streamId}/chat`,
+      headers: { Authorization: `Bearer ${tokenFollower}` },
+      payload: { body: 'Should be rejected' },
+    });
+    expect(mutedChatAttempt.statusCode).toBe(403);
+    expect(mutedChatAttempt.json().error.code).toBe('muted_in_stream');
+
+    // Clear mute for clean teardown
+    await mongoDb.getDb().collection('relationships').deleteOne({
+      fromUserId: hostPublic,
+      toUserId: viewerFollower,
+    });
+
     const endRes = await app.inject({
       method: 'POST',
       url: `/live/streams/${streamId}/end`,

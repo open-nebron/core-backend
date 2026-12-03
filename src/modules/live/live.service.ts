@@ -133,6 +133,7 @@ export interface LiveStreamDTO {
   createdAt: string;
   host: LiveHostSummary | null;
   isFollowingHost?: boolean;
+  isMutedInChat?: boolean;
   ingressConnected?: boolean;
   recentViewers?: LiveRecentViewerSummary[];
   summary?: LiveStreamSummaryStats;
@@ -246,6 +247,36 @@ export class LiveStreamingService {
 
     const isHost = Boolean(viewerUserId && viewerUserId === doc.hostId);
     const peakViewerCount = Math.max(doc.peakViewerCount || 0, liveViewerCount);
+
+    let resolvedFollowing: boolean | undefined = followingSet
+      ? followingSet.has(doc.hostId)
+      : undefined;
+    let isMutedInChat: boolean | undefined;
+
+    if (viewerUserId && !isHost) {
+      try {
+        const [followDoc, relDoc] = await Promise.all([
+          resolvedFollowing === undefined
+            ? getFollowsCollection().findOne({ followerId: viewerUserId, followingId: doc.hostId })
+            : Promise.resolve(null),
+          getDb().collection('relationships').findOne({
+            fromUserId: doc.hostId,
+            toUserId: viewerUserId,
+          }),
+        ]);
+        if (resolvedFollowing === undefined) {
+          resolvedFollowing = Boolean(followDoc);
+        }
+        if (relDoc) {
+          const notExpired = !relDoc.muteUntil || new Date(relDoc.muteUntil) > new Date();
+          isMutedInChat = Boolean(relDoc.blocked || (relDoc.muteMessages && notExpired));
+        } else {
+          isMutedInChat = false;
+        }
+      } catch {
+        // Non-fatal relationship check
+      }
+    }
 
     let ingressConnected: boolean | undefined;
     let recentViewers: LiveRecentViewerSummary[] | undefined;
@@ -373,7 +404,8 @@ export class LiveStreamingService {
             isPrivate: Boolean(profile.isPrivate),
           }
         : null,
-      ...(followingSet ? { isFollowingHost: followingSet.has(doc.hostId) } : {}),
+      ...(resolvedFollowing !== undefined ? { isFollowingHost: resolvedFollowing } : {}),
+      ...(isMutedInChat !== undefined ? { isMutedInChat } : {}),
       ...(ingressConnected !== undefined ? { ingressConnected } : {}),
       ...(recentViewers !== undefined ? { recentViewers } : {}),
       ...(summary !== undefined ? { summary } : {}),
@@ -897,13 +929,17 @@ export class LiveStreamingService {
     await this.ensureViewerCanAccessStream(doc, userId);
 
     if (userId !== doc.hostId) {
-      const hostMute = await getDb().collection('relationships').findOne({
+      const hostRel = await getDb().collection('relationships').findOne({
         fromUserId: doc.hostId,
         toUserId: userId,
-        $or: [{ blocked: true }, { mutedMessages: true }],
       });
-      if (hostMute) {
-        throw new ForbiddenError('You have been muted by the host in this stream', 'muted_in_stream');
+      if (hostRel) {
+        const muteActive =
+          Boolean(hostRel.muteMessages) &&
+          (!hostRel.muteUntil || new Date(hostRel.muteUntil) > new Date());
+        if (hostRel.blocked || muteActive) {
+          throw new ForbiddenError('You are muted in this stream', 'muted_in_stream');
+        }
       }
     }
 
