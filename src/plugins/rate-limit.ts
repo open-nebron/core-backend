@@ -310,3 +310,32 @@ export const userQrRateLimiter = createRedisRateLimiter({
   keyPrefix: 'ratelimit:user_qr',
   keyGenerator: (req) => req.ip || (req.headers['x-forwarded-for'] as string) || 'unknown',
 });
+
+// E2E-1 key server rate limiters
+export const keysGetRateLimiter = createRedisRateLimiter({
+  limit: 60,
+  windowSeconds: 60,
+  keyPrefix: 'ratelimit:keys_get',
+  keyGenerator: userKeyGen,
+});
+
+export const keysPublishRateLimiter = createRedisRateLimiter({
+  limit: 30,
+  windowSeconds: 60,
+  keyPrefix: 'ratelimit:keys_publish',
+  keyGenerator: userKeyGen,
+});
+
+export const keysReplenishRateLimiter = createRedisRateLimiter({
+  limit: 60,
+  windowSeconds: 60,
+  keyPrefix: 'ratelimit:keys_replenish',
+  keyGenerator: userKeyGen,
+});
+
+export const keysConsumeRateLimiter = createRedisRateLimiter({
+  limit: 120,
+  windowSeconds: 60,
+  keyPrefix: 'ratelimit:keys_consume',
+  keyGenerator: userKeyGen,
+});

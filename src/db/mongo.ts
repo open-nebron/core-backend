@@ -358,6 +358,36 @@ export interface LiveStreamMessageDocument {
   createdAt: Date;
 }
 
+export interface SignedPreKeyData {
+  id: number;
+  publicKey: string;
+  signature: string;
+}
+
+export interface OneTimePreKeyData {
+  id: number;
+  publicKey: string;
+}
+
+export interface KyberPreKeyData {
+  id: number;
+  publicKey: string;
+  signature: string;
+}
+
+export interface UserKeyDocument {
+  _id?: any;
+  userId: string;
+  deviceId: string;
+  identityPublicKey: string;
+  signedPreKey: SignedPreKeyData;
+  oneTimePreKeys: OneTimePreKeyData[];
+  kyberPreKey: KyberPreKeyData;
+  registrationId: number;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
 export type EngagementEventType =
   | 'like'
   | 'comment'
@@ -1231,6 +1261,14 @@ export async function initMongoIndexes(database: Db): Promise<void> {
     { streamId: 1, createdAt: -1 },
     { name: 'idx_live_stream_messages_streamId_createdAt' }
   );
+
+  // E2E-1: Signal protocol user/device public key bundles
+  const userKeys = database.collection<UserKeyDocument>('user_keys');
+  await userKeys.createIndex(
+    { userId: 1, deviceId: 1 },
+    { unique: true, name: 'idx_user_keys_userId_deviceId_unique' }
+  );
+  await userKeys.createIndex({ userId: 1 }, { name: 'idx_user_keys_userId' });
 }
 
 export function getDb(): Db {
@@ -1449,6 +1487,10 @@ export function getLiveStreamMessagesCollection(
   dbInstance?: Db
 ): Collection<LiveStreamMessageDocument> {
   return (dbInstance ?? getDb()).collection<LiveStreamMessageDocument>('live_stream_messages');
+}
+
+export function getUserKeysCollection(dbInstance?: Db): Collection<UserKeyDocument> {
+  return (dbInstance ?? getDb()).collection<UserKeyDocument>('user_keys');
 }
 
 export async function runInTransaction<T>(
