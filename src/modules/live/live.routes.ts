@@ -57,6 +57,7 @@ export function buildLiveRoutes(
     app.post(
       '/live/streams',
       {
+        bodyLimit: 524288, // Allow up to 512KB payloads for base64 live stream thumbnails (max 256KB in Zod)
         preHandler: [authenticateRequest, createStreamRateLimiter],
         schema: {
           description: 'Create/schedule a live stream with RTMP or WHIP ingest',

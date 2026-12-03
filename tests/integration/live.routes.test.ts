@@ -527,8 +527,7 @@ describe('Live Streaming (V6-6)', () => {
     const redis = redisDb.getRedisClient();
     await redis.del(`ratelimit:live_create:${hostPublic}`).catch(() => {});
 
-    const sampleThumb =
-      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=';
+    const sampleThumb = `data:image/jpeg;base64,${'A'.repeat(64000)}`;
     const createRes = await app.inject({
       method: 'POST',
       url: '/live/streams',

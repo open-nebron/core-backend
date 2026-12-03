@@ -188,6 +188,15 @@ export function fastifyErrorHandler(
     });
   }
 
+  if (statusCode === 413) {
+    return reply.status(413).send({
+      error: {
+        code: 'payload_too_large',
+        message: 'Request body is too large',
+      },
+    });
+  }
+
   if (statusCode === 429) {
     return reply.status(429).send({
       error: {
