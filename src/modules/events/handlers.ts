@@ -1,6 +1,6 @@
 import { ObjectId, type Db } from 'mongodb';
 import { profileService } from '../profiles/profile.service.js';
-import { getPostsCollection, getReelsCollection } from '../../db/mongo.js';
+import { getDb, getPostsCollection, getReelsCollection } from '../../db/mongo.js';
 import { defaultSocialSearchService, extractSocialHashtags } from '../search/meili.service.js';
 import { defaultEngagementDepthService } from '../analytics/engagement-depth.js';
 import type { UserRegisteredPayload, NebronEvent } from './types.js';
@@ -96,6 +96,22 @@ export async function handleEvent(event: NebronEvent, customDb?: Db): Promise<vo
             viewCount: doc.viewCount ?? 0,
           });
         }
+      }
+      break;
+    }
+
+    case 'core.rec.feedback': {
+      const fb = (event.data ?? {}) as Record<string, unknown>;
+      if (fb.userId && fb.targetType && fb.targetId) {
+        const database = customDb ?? getDb();
+        await database.collection('analytics_rec_feedback').insertOne({
+          userId: String(fb.userId),
+          targetType: String(fb.targetType),
+          targetId: String(fb.targetId),
+          reason: String(fb.reason ?? 'unknown'),
+          at: fb.at ? new Date(String(fb.at)) : new Date(),
+          loggedAt: new Date(),
+        });
       }
       break;
     }
