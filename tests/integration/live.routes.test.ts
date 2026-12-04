@@ -503,7 +503,7 @@ describe('Live Streaming (V6-6)', () => {
     const ended2 = await mongoDb.getLiveStreamsCollection().findOne({ _id: new ObjectId(stream2) });
     expect(ended2?.endReason).toBe('max_duration');
 
-    // Create stream 3 (already created 2 earlier in this test -> limit 3/hr on tokenHostPrivate)
+    // Create 3 streams on tokenHostPrivate -> verify failed 409 attempts do NOT consume the 3/hr quota
     for (let i = 0; i < 3; i++) {
       const c = await app.inject({
         method: 'POST',
@@ -512,6 +512,15 @@ describe('Live Streaming (V6-6)', () => {
         payload: { title: `Priv ${i}`, category: 'talk', ingestType: 'rtmp' },
       });
       expect(c.statusCode).toBe(201);
+      if (i === 0) {
+        const conflict = await app.inject({
+          method: 'POST',
+          url: '/live/streams',
+          headers: { Authorization: `Bearer ${tokenHostPrivate}` },
+          payload: { title: 'Concurrent conflict', category: 'talk', ingestType: 'rtmp' },
+        });
+        expect(conflict.statusCode).toBe(409);
+      }
       await service.endStream(hostPrivate, c.json().id, 'host_ended');
     }
     const c4 = await app.inject({
@@ -521,6 +530,8 @@ describe('Live Streaming (V6-6)', () => {
       payload: { title: 'Rate limited', category: 'talk', ingestType: 'rtmp' },
     });
     expect(c4.statusCode).toBe(429);
+    expect(Number(c4.headers['retry-after'])).toBeGreaterThanOrEqual(1);
+    expect(c4.json().error.message).toContain('per hour');
   });
 
   it('7. Stage-1 polish: audience enforcement, OBS scheduled webhook, thumbnailUrl, and post-stream summary', async () => {

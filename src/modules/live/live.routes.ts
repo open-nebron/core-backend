@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyPluginAsync } from 'fastify';
 import { env } from '../../config/env.js';
 import { authenticateRequest, optionalAuthenticateRequest } from '../../auth/hook.js';
-import { createRedisRateLimiter } from '../../plugins/rate-limit.js';
+import { createRedisRateLimiter, decrementRedisRateLimit } from '../../plugins/rate-limit.js';
 import { ForbiddenError } from '../../utils/errors.js';
 import {
   createLiveStreamSchema,
@@ -14,12 +14,15 @@ import {
   postLiveChatSchema,
 } from './live.service.js';
 
-const createStreamRateLimiter = createRedisRateLimiter({
+const createStreamRateLimitConfig = {
   limit: 3,
   windowSeconds: 3600,
   keyPrefix: 'ratelimit:live_create',
-  keyGenerator: (req) => req.user?.userId || req.ip || 'anonymous',
-});
+  keyGenerator: (req: { user?: { userId?: string }; ip?: string }) =>
+    req.user?.userId || req.ip || 'anonymous',
+};
+
+const createStreamRateLimiter = createRedisRateLimiter(createStreamRateLimitConfig);
 
 const listStreamsRateLimiter = createRedisRateLimiter({
   limit: 120,
@@ -65,9 +68,15 @@ export function buildLiveRoutes(
         },
       },
       async (request, reply) => {
-        const body = createLiveStreamSchema.parse(request.body ?? {});
-        const res = await service.createStream(request.user.userId, body);
-        return reply.status(201).send(res);
+        try {
+          const body = createLiveStreamSchema.parse(request.body ?? {});
+          const res = await service.createStream(request.user.userId, body);
+          return reply.status(201).send(res);
+        } catch (err) {
+          // Do not consume a 3/hr live creation slot when validation or concurrency checks reject the attempt.
+          await decrementRedisRateLimit(createStreamRateLimitConfig, request);
+          throw err;
+        }
       }
     );
 

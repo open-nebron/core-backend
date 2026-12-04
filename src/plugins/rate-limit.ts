@@ -9,6 +9,22 @@ export interface RateLimitOptions {
   keyGenerator?: (request: FastifyRequest) => string;
 }
 
+function formatWindowLabel(windowSeconds: number): string {
+  if (windowSeconds === 60) return 'per minute';
+  if (windowSeconds === 3600) return 'per hour';
+  if (windowSeconds === 86400) return 'per day';
+  return `every ${windowSeconds}s`;
+}
+
+function formatRetryDuration(seconds: number): string {
+  if (seconds < 60) return `${seconds}s`;
+  const mins = Math.ceil(seconds / 60);
+  if (mins < 60) return `${mins}m`;
+  const hrs = Math.floor(mins / 60);
+  const remMins = mins % 60;
+  return remMins > 0 ? `${hrs}h ${remMins}m` : `${hrs}h`;
+}
+
 export function createRedisRateLimiter(options: RateLimitOptions) {
   const { limit, windowSeconds, keyPrefix, keyGenerator } = options;
 
@@ -18,7 +34,10 @@ export function createRedisRateLimiter(options: RateLimitOptions) {
       ? keyGenerator(request)
       : request.ip || (request.headers['x-forwarded-for'] as string) || 'unknown';
 
-    const currentWindow = Math.floor(Date.now() / 1000 / windowSeconds);
+    const nowSeconds = Math.floor(Date.now() / 1000);
+    const currentWindow = Math.floor(nowSeconds / windowSeconds);
+    const windowResetEpoch = (currentWindow + 1) * windowSeconds;
+    const retryAfterSeconds = Math.max(1, windowResetEpoch - nowSeconds);
     const redisKey = `${keyPrefix}:${identifier}:${currentWindow}`;
 
     try {
@@ -32,9 +51,13 @@ export function createRedisRateLimiter(options: RateLimitOptions) {
 
       reply.header('X-RateLimit-Limit', limit);
       reply.header('X-RateLimit-Remaining', remaining);
+      reply.header('X-RateLimit-Reset', windowResetEpoch);
 
       if (count > limit) {
-        throw new RateLimitError(`Rate limit exceeded. Maximum ${limit} requests per minute.`);
+        reply.header('Retry-After', retryAfterSeconds);
+        throw new RateLimitError(
+          `Rate limit exceeded. Maximum ${limit} requests ${formatWindowLabel(windowSeconds)}. Try again in ${formatRetryDuration(retryAfterSeconds)}.`
+        );
       }
     } catch (err) {
       if (err instanceof RateLimitError) {
@@ -44,6 +67,31 @@ export function createRedisRateLimiter(options: RateLimitOptions) {
       request.log.warn({ err }, 'Rate limiter Redis error, failing open');
     }
   };
+}
+
+/**
+ * Refunds one hit from a fixed-window rate-limit counter (e.g. when a request
+ * fails validation or concurrency checks before creating a resource).
+ */
+export async function decrementRedisRateLimit(
+  options: Pick<RateLimitOptions, 'windowSeconds' | 'keyPrefix' | 'keyGenerator'>,
+  request: FastifyRequest
+): Promise<void> {
+  try {
+    const redis = getRedisClient();
+    const identifier = options.keyGenerator
+      ? options.keyGenerator(request)
+      : request.ip || (request.headers['x-forwarded-for'] as string) || 'unknown';
+
+    const currentWindow = Math.floor(Date.now() / 1000 / options.windowSeconds);
+    const redisKey = `${options.keyPrefix}:${identifier}:${currentWindow}`;
+    const nextVal = await redis.decr(redisKey);
+    if (nextVal <= 0) {
+      await redis.del(redisKey);
+    }
+  } catch {
+    // Non-fatal
+  }
 }
 
 // 20 requests/min per IP for public username check
