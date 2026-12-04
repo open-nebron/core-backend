@@ -1,5 +1,6 @@
 import { ObjectId, type Db } from 'mongodb';
 import {
+  getCommentsCollection,
   getContentViewsCollection,
   getDb,
   getFollowsCollection,
@@ -9,6 +10,7 @@ import {
   getProfilesCollection,
   getReelLikesCollection,
   getReelsCollection,
+  getReportsCollection,
   getSavedPostsCollection,
   getSavedReelsCollection,
   type PostDocument,
@@ -41,6 +43,9 @@ export interface InternalPostItem {
   commentCount: number;
   saveCount: number;
   shareCount: number;
+  activeReportCount?: number;
+  uniqueCommenterCount?: number;
+  sensitive?: boolean;
   likedByViewer: boolean;
   savedByViewer: boolean;
   createdAt: string;
@@ -63,6 +68,9 @@ export interface InternalReelItem {
   saveCount: number;
   shareCount: number;
   viewCount: number;
+  activeReportCount?: number;
+  uniqueCommenterCount?: number;
+  sensitive?: boolean;
   likedByMe: boolean;
   savedByViewer: boolean;
   createdAt: string;
@@ -191,21 +199,57 @@ export class InternalService {
     const postObjectIds = docs
       .map((d) => d._id)
       .filter((id): id is ObjectId => id instanceof ObjectId);
+    const postIdStrings = docs.map((d) => d._id.toString());
 
     const likedSet = new Set<string>();
     const savedSet = new Set<string>();
+    const activeReportsMap = new Map<string, number>();
+    const uniqueCommentersMap = new Map<string, number>();
+
+    const viewerQueries: Promise<unknown>[] = [
+      getReportsCollection(database)
+        .aggregate<{ _id: string; count: number }>([
+          { $match: { targetType: 'post', targetId: { $in: postIdStrings }, status: 'pending' } },
+          { $group: { _id: '$targetId', count: { $sum: 1 } } },
+        ])
+        .toArray()
+        .then((rows) => {
+          for (const r of rows) activeReportsMap.set(r._id, r.count);
+        })
+        .catch(() => {}),
+      postObjectIds.length > 0
+        ? getCommentsCollection(database)
+            .aggregate<{ _id: ObjectId; count: number }>([
+              { $match: { postId: { $in: postObjectIds }, deletedAt: null } },
+              { $group: { _id: '$postId', authors: { $addToSet: '$authorId' } } },
+              { $project: { count: { $size: '$authors' } } },
+            ])
+            .toArray()
+            .then((rows) => {
+              for (const r of rows) uniqueCommentersMap.set(r._id.toString(), r.count);
+            })
+            .catch(() => {})
+        : Promise.resolve(),
+    ];
+
     if (viewerId && postObjectIds.length > 0) {
-      const [likes, saves] = await Promise.all([
+      viewerQueries.push(
         getPostLikesCollection(database)
           .find({ userId: viewerId, postId: { $in: postObjectIds } })
-          .toArray(),
+          .toArray()
+          .then((likes) => {
+            for (const l of likes) likedSet.add(l.postId.toString());
+          }),
         getSavedPostsCollection(database)
           .find({ userId: viewerId, postId: { $in: postObjectIds } })
-          .toArray(),
-      ]);
-      for (const l of likes) likedSet.add(l.postId.toString());
-      for (const s of saves) savedSet.add(s.postId.toString());
+          .toArray()
+          .then((saves) => {
+            for (const s of saves) savedSet.add(s.postId.toString());
+          })
+      );
     }
+
+    await Promise.all(viewerQueries);
 
     const result: InternalPostItem[] = [];
     for (const doc of docs) {
@@ -225,6 +269,9 @@ export class InternalService {
         commentCount: doc.commentCount ?? 0,
         saveCount: doc.saveCount ?? 0,
         shareCount: doc.shareCount ?? 0,
+        activeReportCount: activeReportsMap.get(postId) ?? 0,
+        uniqueCommenterCount: uniqueCommentersMap.get(postId) ?? 0,
+        sensitive: Boolean((doc as unknown as { sensitive?: boolean }).sensitive),
         likedByViewer: likedSet.has(postId),
         savedByViewer: savedSet.has(postId),
         createdAt: doc.createdAt instanceof Date ? doc.createdAt.toISOString() : String(doc.createdAt),
@@ -254,21 +301,57 @@ export class InternalService {
     const reelObjectIds = docs
       .map((d) => d._id)
       .filter((id): id is ObjectId => id instanceof ObjectId);
+    const reelIdStrings = docs.map((d) => d._id.toString());
 
     const likedSet = new Set<string>();
     const savedSet = new Set<string>();
+    const activeReportsMap = new Map<string, number>();
+    const uniqueCommentersMap = new Map<string, number>();
+
+    const reelQueries: Promise<unknown>[] = [
+      getReportsCollection(database)
+        .aggregate<{ _id: string; count: number }>([
+          { $match: { targetId: { $in: reelIdStrings }, status: 'pending' } },
+          { $group: { _id: '$targetId', count: { $sum: 1 } } },
+        ])
+        .toArray()
+        .then((rows) => {
+          for (const r of rows) activeReportsMap.set(r._id, r.count);
+        })
+        .catch(() => {}),
+      reelObjectIds.length > 0
+        ? getCommentsCollection(database)
+            .aggregate<{ _id: ObjectId; count: number }>([
+              { $match: { reelId: { $in: reelObjectIds }, deletedAt: null } },
+              { $group: { _id: '$reelId', authors: { $addToSet: '$authorId' } } },
+              { $project: { count: { $size: '$authors' } } },
+            ])
+            .toArray()
+            .then((rows) => {
+              for (const r of rows) uniqueCommentersMap.set(r._id.toString(), r.count);
+            })
+            .catch(() => {})
+        : Promise.resolve(),
+    ];
+
     if (viewerId && reelObjectIds.length > 0) {
-      const [likes, saves] = await Promise.all([
+      reelQueries.push(
         getReelLikesCollection(database)
           .find({ userId: viewerId, reelId: { $in: reelObjectIds } })
-          .toArray(),
+          .toArray()
+          .then((likes) => {
+            for (const l of likes) likedSet.add(l.reelId.toString());
+          }),
         getSavedReelsCollection(database)
           .find({ userId: viewerId, reelId: { $in: reelObjectIds } })
-          .toArray(),
-      ]);
-      for (const l of likes) likedSet.add(l.reelId.toString());
-      for (const s of saves) savedSet.add(s.reelId.toString());
+          .toArray()
+          .then((saves) => {
+            for (const s of saves) savedSet.add(s.reelId.toString());
+          })
+      );
     }
+
+    await Promise.all(reelQueries);
 
     const result: InternalReelItem[] = [];
     for (const doc of docs) {
@@ -290,6 +373,9 @@ export class InternalService {
         saveCount: doc.saveCount ?? 0,
         shareCount: doc.shareCount ?? 0,
         viewCount: doc.viewCount ?? 0,
+        activeReportCount: activeReportsMap.get(reelId) ?? 0,
+        uniqueCommenterCount: uniqueCommentersMap.get(reelId) ?? 0,
+        sensitive: Boolean((doc as unknown as { sensitive?: boolean }).sensitive),
         likedByMe: likedSet.has(reelId),
         savedByViewer: savedSet.has(reelId),
         createdAt: doc.createdAt instanceof Date ? doc.createdAt.toISOString() : String(doc.createdAt),
