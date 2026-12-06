@@ -315,7 +315,14 @@ export class AnalyticsService {
     viewerId: string,
     input: { contentType: AnalyticsContentType; contentId: string; source: AnalyticsSource }
   ): Promise<boolean> {
-    await this.resolveContentOwner(viewerId, input.contentType, input.contentId);
+    const { authorId } = await this.resolveContentOwner(viewerId, input.contentType, input.contentId);
+    const authorProfile = await getProfilesCollection(this.db()).findOne(
+      { userId: authorId },
+      { projection: { isPrivate: 1 } }
+    );
+    if (authorProfile?.isPrivate) {
+      return false;
+    }
 
     const dedupKey = `impression:${input.contentId}:${viewerId}`;
     const ok = await this.redis().set(dedupKey, '1', 'EX', IMPRESSION_DEDUP_TTL, 'NX');
@@ -345,6 +352,13 @@ export class AnalyticsService {
     }
   ): Promise<{ viewId: string }> {
     const meta = await this.resolveContentOwner(viewerId, input.contentType, input.contentId);
+    const authorProfile = await getProfilesCollection(this.db()).findOne(
+      { userId: meta.authorId },
+      { projection: { isPrivate: 1 } }
+    );
+    if (authorProfile?.isPrivate) {
+      return { viewId: '' };
+    }
     const res = await getContentViewsCollection(this.db()).insertOne({
       userId: viewerId,
       contentType: input.contentType,
@@ -473,6 +487,10 @@ export class AnalyticsService {
 
     if (await isBlockedPair(visitorId, visitedUserId, this.db())) {
       throw new BlockedError();
+    }
+
+    if (target.isPrivate) {
+      return false;
     }
 
     const dedupKey = `profile_visit:${visitedUserId}:${visitorId}`;

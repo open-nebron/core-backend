@@ -191,15 +191,17 @@ export class FollowService {
     });
 
     if (inserted) {
-      try {
-        await getFollowSourcesCollection(this.customDb ?? getDb()).insertOne({
-          followerId,
-          followingId,
-          source,
-          at: new Date(),
-        });
-      } catch {
-        // Best-effort non-blocking follow source tracking
+      if (!targetProfile.isPrivate && Boolean(targetProfile.enableCreatorStudio)) {
+        try {
+          await getFollowSourcesCollection(this.customDb ?? getDb()).insertOne({
+            followerId,
+            followingId,
+            source,
+            at: new Date(),
+          });
+        } catch {
+          // Best-effort non-blocking follow source tracking
+        }
       }
 
       await this.publisher.publishUserFollowed({

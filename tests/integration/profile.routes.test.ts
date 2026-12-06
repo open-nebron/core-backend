@@ -172,6 +172,7 @@ describe('Profile and Health API Routes', () => {
         verifiedAt: null,
         verificationCategory: null,
         isPrivate: false,
+        enableCreatorStudio: false,
         createdAt: now.toISOString(),
         updatedAt: now.toISOString(),
       });

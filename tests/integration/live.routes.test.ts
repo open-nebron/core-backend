@@ -78,6 +78,7 @@ describe('Live Streaming (V6-6)', () => {
         name: 'Public Host',
         verified: true,
         isPrivate: false,
+        enableCreatorStudio: true,
       },
       {
         ...baseProfile,

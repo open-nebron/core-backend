@@ -44,6 +44,7 @@ import {
 import { defaultAnalyticsService } from './analytics.service.js';
 import { defaultReportSchedulesService } from './report-schedules.service.js';
 import type { AnalyticsContentType } from '../../db/mongo.js';
+import { requireCreatorStudio } from './require-creator-studio.js';
 
 /**
  * Registers analytics beacon ingestion endpoints and creator analytics query routes.
@@ -212,7 +213,7 @@ export const analyticsRoutes: FastifyPluginAsync = async (app: FastifyInstance) 
   app.get(
     '/analytics/me/overview',
     {
-      preHandler: [authenticateRequest],
+      preHandler: [authenticateRequest, requireCreatorStudio],
       schema: {
         description: 'Get creator analytics overview for 7d|30d|90d or custom from/to range',
         tags: ['Analytics'],
@@ -232,7 +233,7 @@ export const analyticsRoutes: FastifyPluginAsync = async (app: FastifyInstance) 
   app.get(
     '/analytics/me/posts',
     {
-      preHandler: [authenticateRequest],
+      preHandler: [authenticateRequest, requireCreatorStudio],
       schema: {
         description: 'Get per-post analytics sorted by createdAt DESC',
         tags: ['Analytics'],
@@ -253,7 +254,7 @@ export const analyticsRoutes: FastifyPluginAsync = async (app: FastifyInstance) 
   app.get(
     '/analytics/me/reels',
     {
-      preHandler: [authenticateRequest],
+      preHandler: [authenticateRequest, requireCreatorStudio],
       schema: {
         description: 'Get per-reel analytics with watch duration and completion rate',
         tags: ['Analytics'],
@@ -274,7 +275,7 @@ export const analyticsRoutes: FastifyPluginAsync = async (app: FastifyInstance) 
   app.get(
     '/analytics/me/stories',
     {
-      preHandler: [authenticateRequest],
+      preHandler: [authenticateRequest, requireCreatorStudio],
       schema: {
         description: 'Get per-story analytics including tapsForward, tapsBack, and exits',
         tags: ['Analytics'],
@@ -295,7 +296,7 @@ export const analyticsRoutes: FastifyPluginAsync = async (app: FastifyInstance) 
   app.get(
     '/analytics/me/content/:contentType/:contentId',
     {
-      preHandler: [authenticateRequest],
+      preHandler: [authenticateRequest, requireCreatorStudio],
       schema: {
         description: 'Get daily time series analytics for a single owned content item',
         tags: ['Analytics'],
@@ -317,7 +318,7 @@ export const analyticsRoutes: FastifyPluginAsync = async (app: FastifyInstance) 
   app.get(
     '/analytics/me/content/:contentType/:contentId/depth',
     {
-      preHandler: [authenticateRequest, analyticsDepthRateLimiter],
+      preHandler: [authenticateRequest, requireCreatorStudio, analyticsDepthRateLimiter],
       schema: {
         description: 'Get engagement depth metrics and top commenters for a single owned content item',
         tags: ['Analytics'],
@@ -345,7 +346,7 @@ export const analyticsRoutes: FastifyPluginAsync = async (app: FastifyInstance) 
   app.get(
     '/analytics/me/audience',
     {
-      preHandler: [authenticateRequest],
+      preHandler: [authenticateRequest, requireCreatorStudio],
       schema: {
         description: 'Get aggregated follower growth and active hours (no PII exposed)',
         tags: ['Analytics'],
@@ -367,7 +368,7 @@ export const analyticsRoutes: FastifyPluginAsync = async (app: FastifyInstance) 
   app.get(
     '/analytics/me/content/:contentType/:contentId/curve',
     {
-      preHandler: [authenticateRequest, analyticsCurveRateLimiter],
+      preHandler: [authenticateRequest, requireCreatorStudio, analyticsCurveRateLimiter],
       schema: {
         description: 'Get 10% retention drop-off curve (reels/stories) or 7d hourly engagement curve (posts)',
         tags: ['Analytics'],
@@ -387,7 +388,7 @@ export const analyticsRoutes: FastifyPluginAsync = async (app: FastifyInstance) 
   app.get(
     '/analytics/me/content/:contentType/:contentId/traffic',
     {
-      preHandler: [authenticateRequest, analyticsTrafficRateLimiter],
+      preHandler: [authenticateRequest, requireCreatorStudio, analyticsTrafficRateLimiter],
       schema: {
         description: 'Get traffic source attribution (impressions + attributed engagements)',
         tags: ['Analytics'],
@@ -407,7 +408,7 @@ export const analyticsRoutes: FastifyPluginAsync = async (app: FastifyInstance) 
   app.get(
     '/analytics/me/content/:contentType/:contentId/compare',
     {
-      preHandler: [authenticateRequest, analyticsCompareRateLimiter],
+      preHandler: [authenticateRequest, requireCreatorStudio, analyticsCompareRateLimiter],
       schema: {
         description: 'Compare content against previous_post, 7d_ago, or 30d_ago',
         tags: ['Analytics'],
@@ -429,7 +430,7 @@ export const analyticsRoutes: FastifyPluginAsync = async (app: FastifyInstance) 
   app.get(
     '/analytics/me/content/:contentType/:contentId/speed',
     {
-      preHandler: [authenticateRequest, analyticsSpeedRateLimiter],
+      preHandler: [authenticateRequest, requireCreatorStudio, analyticsSpeedRateLimiter],
       schema: {
         description: 'Get time-to-first-engagement and half-engagement speed rating',
         tags: ['Analytics'],
@@ -449,7 +450,7 @@ export const analyticsRoutes: FastifyPluginAsync = async (app: FastifyInstance) 
   app.get(
     '/analytics/me/content/:contentType/:contentId/decay',
     {
-      preHandler: [authenticateRequest, analyticsDecayRateLimiter],
+      preHandler: [authenticateRequest, requireCreatorStudio, analyticsDecayRateLimiter],
       schema: {
         description: 'Get content engagement decay curve by age bucket',
         tags: ['Analytics'],
@@ -469,7 +470,7 @@ export const analyticsRoutes: FastifyPluginAsync = async (app: FastifyInstance) 
   app.get(
     '/analytics/me/hashtags',
     {
-      preHandler: [authenticateRequest, analyticsHashtagsRateLimiter],
+      preHandler: [authenticateRequest, requireCreatorStudio, analyticsHashtagsRateLimiter],
       schema: {
         description: 'Get hashtag performance relative to creator baseline',
         tags: ['Analytics'],
@@ -490,7 +491,7 @@ export const analyticsRoutes: FastifyPluginAsync = async (app: FastifyInstance) 
   app.get(
     '/analytics/me/best-time',
     {
-      preHandler: [authenticateRequest, analyticsBestTimeRateLimiter],
+      preHandler: [authenticateRequest, requireCreatorStudio, analyticsBestTimeRateLimiter],
       schema: {
         description: 'Get content-type-aware best time to post recommendations',
         tags: ['Analytics'],
@@ -511,7 +512,7 @@ export const analyticsRoutes: FastifyPluginAsync = async (app: FastifyInstance) 
   app.get(
     '/analytics/me/audience/activity',
     {
-      preHandler: [authenticateRequest, analyticsAudienceActivityRateLimiter],
+      preHandler: [authenticateRequest, requireCreatorStudio, analyticsAudienceActivityRateLimiter],
       schema: {
         description: 'Get follower activity patterns by hour and day of week',
         tags: ['Analytics'],
@@ -530,7 +531,7 @@ export const analyticsRoutes: FastifyPluginAsync = async (app: FastifyInstance) 
   app.get(
     '/analytics/me/audience/growth',
     {
-      preHandler: [authenticateRequest, analyticsAudienceGrowthRateLimiter],
+      preHandler: [authenticateRequest, requireCreatorStudio, analyticsAudienceGrowthRateLimiter],
       schema: {
         description: 'Get daily/weekly/monthly follower growth, churn, and 30d retention',
         tags: ['Analytics'],
@@ -549,7 +550,7 @@ export const analyticsRoutes: FastifyPluginAsync = async (app: FastifyInstance) 
   app.get(
     '/analytics/me/audience/sources',
     {
-      preHandler: [authenticateRequest, analyticsAudienceSourcesRateLimiter],
+      preHandler: [authenticateRequest, requireCreatorStudio, analyticsAudienceSourcesRateLimiter],
       schema: {
         description: 'Get follower growth attribution sources and stacked daily trend',
         tags: ['Analytics'],
@@ -568,7 +569,7 @@ export const analyticsRoutes: FastifyPluginAsync = async (app: FastifyInstance) 
   app.get(
     '/analytics/me/compare',
     {
-      preHandler: [authenticateRequest, analyticsCrossCompareRateLimiter],
+      preHandler: [authenticateRequest, requireCreatorStudio, analyticsCrossCompareRateLimiter],
       schema: {
         description: 'Side-by-side comparison of up to 5 content items of the same type',
         tags: ['Analytics'],
@@ -590,7 +591,7 @@ export const analyticsRoutes: FastifyPluginAsync = async (app: FastifyInstance) 
   app.get(
     '/analytics/me/export/csv',
     {
-      preHandler: [authenticateRequest, analyticsExportCsvRateLimiter],
+      preHandler: [authenticateRequest, requireCreatorStudio, analyticsExportCsvRateLimiter],
       schema: {
         description: 'Export owned creator analytics as CSV (rate limited 5/day)',
         tags: ['Analytics'],
@@ -632,7 +633,7 @@ export const analyticsRoutes: FastifyPluginAsync = async (app: FastifyInstance) 
   app.get(
     '/analytics/me/export/pdf',
     {
-      preHandler: [authenticateRequest, analyticsExportPdfRateLimiter],
+      preHandler: [authenticateRequest, requireCreatorStudio, analyticsExportPdfRateLimiter],
       schema: {
         description: 'Export owned creator analytics PDF report (rate limited 3/day)',
         tags: ['Analytics'],
@@ -655,7 +656,7 @@ export const analyticsRoutes: FastifyPluginAsync = async (app: FastifyInstance) 
   app.post(
     '/analytics/me/export/print-token',
     {
-      preHandler: [authenticateRequest, analyticsPrintTokenRateLimiter],
+      preHandler: [authenticateRequest, requireCreatorStudio, analyticsPrintTokenRateLimiter],
       schema: {
         description: 'Issue signed 60s print token for /analytics/print rendering',
         tags: ['Analytics'],
@@ -695,7 +696,7 @@ export const analyticsRoutes: FastifyPluginAsync = async (app: FastifyInstance) 
 
   app.get(
     '/analytics/me/reports/schedules',
-    { preHandler: [authenticateRequest] },
+    { preHandler: [authenticateRequest, requireCreatorStudio] },
     async (request: FastifyRequest, reply: FastifyReply) => {
       const data = await defaultReportSchedulesService.listSchedules(request.user.userId);
       return reply.status(200).send(data);
@@ -704,7 +705,7 @@ export const analyticsRoutes: FastifyPluginAsync = async (app: FastifyInstance) 
 
   app.post(
     '/analytics/me/reports/schedules',
-    { preHandler: [authenticateRequest] },
+    { preHandler: [authenticateRequest, requireCreatorStudio] },
     async (request: FastifyRequest, reply: FastifyReply) => {
       const body = createReportScheduleSchema.parse(request.body);
       const data = await defaultReportSchedulesService.createSchedule(request.user.userId, body);
@@ -714,7 +715,7 @@ export const analyticsRoutes: FastifyPluginAsync = async (app: FastifyInstance) 
 
   app.put(
     '/analytics/me/reports/schedules/:id',
-    { preHandler: [authenticateRequest] },
+    { preHandler: [authenticateRequest, requireCreatorStudio] },
     async (request: FastifyRequest, reply: FastifyReply) => {
       const { id } = reportScheduleIdParamSchema.parse(request.params);
       const body = updateReportScheduleSchema.parse(request.body);
@@ -725,7 +726,7 @@ export const analyticsRoutes: FastifyPluginAsync = async (app: FastifyInstance) 
 
   app.delete(
     '/analytics/me/reports/schedules/:id',
-    { preHandler: [authenticateRequest] },
+    { preHandler: [authenticateRequest, requireCreatorStudio] },
     async (request: FastifyRequest, reply: FastifyReply) => {
       const { id } = reportScheduleIdParamSchema.parse(request.params);
       const data = await defaultReportSchedulesService.deleteSchedule(request.user.userId, id);
@@ -735,7 +736,7 @@ export const analyticsRoutes: FastifyPluginAsync = async (app: FastifyInstance) 
 
   app.get(
     '/analytics/me/reports/schedules/:id/preview',
-    { preHandler: [authenticateRequest] },
+    { preHandler: [authenticateRequest, requireCreatorStudio] },
     async (request: FastifyRequest, reply: FastifyReply) => {
       const { id } = reportScheduleIdParamSchema.parse(request.params);
       const { pdfBuffer, filename } = await defaultReportSchedulesService.previewSchedulePdf(
@@ -753,7 +754,7 @@ export const analyticsRoutes: FastifyPluginAsync = async (app: FastifyInstance) 
   app.get(
     '/analytics/me/live',
     {
-      preHandler: [authenticateRequest],
+      preHandler: [authenticateRequest, requireCreatorStudio],
       schema: {
         description: 'Get creator live stream analytics metrics and timeline',
         tags: ['Analytics'],
@@ -773,7 +774,7 @@ export const analyticsRoutes: FastifyPluginAsync = async (app: FastifyInstance) 
   app.get(
     '/analytics/live',
     {
-      preHandler: [authenticateRequest],
+      preHandler: [authenticateRequest, requireCreatorStudio],
       schema: {
         description: 'Alias for creator live stream analytics metrics and timeline',
         tags: ['Analytics'],

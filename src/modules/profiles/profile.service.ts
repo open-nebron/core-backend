@@ -37,6 +37,7 @@ export interface ProfileResponse {
   verifiedAt?: string | null;
   verificationCategory?: string | null;
   isPrivate: boolean;
+  enableCreatorStudio: boolean;
   createdAt: string;
   updatedAt?: string;
 }
@@ -69,6 +70,7 @@ export function formatProfileResponse(doc: ProfileDocument): ProfileResponse {
     verifiedAt: doc.verifiedAt ? doc.verifiedAt.toISOString() : null,
     verificationCategory: doc.verificationCategory ?? null,
     isPrivate: Boolean(doc.isPrivate),
+    enableCreatorStudio: Boolean(doc.enableCreatorStudio),
     createdAt: doc.createdAt.toISOString(),
     updatedAt: doc.updatedAt ? doc.updatedAt.toISOString() : undefined,
   };
@@ -106,6 +108,7 @@ export class ProfileService {
       theme?: UserTheme;
       messageRequestPolicy?: MessageRequestPolicy;
       isPrivate?: boolean;
+      enableCreatorStudio?: boolean;
     }
   ): Promise<ProfileDocument> {
     const collection = getProfilesCollection();
@@ -129,6 +132,7 @@ export class ProfileService {
     if (data.theme !== undefined) updateFields.theme = data.theme;
     if (data.messageRequestPolicy !== undefined) updateFields.messageRequestPolicy = data.messageRequestPolicy;
     if (data.isPrivate !== undefined) updateFields.isPrivate = data.isPrivate;
+    if (data.enableCreatorStudio !== undefined) updateFields.enableCreatorStudio = data.enableCreatorStudio;
 
     const result = await collection.findOneAndUpdate(
       { userId },
@@ -267,6 +271,8 @@ export class ProfileService {
       verifiedAt: null,
       verifiedBy: null,
       verificationCategory: null,
+      isPrivate: false,
+      enableCreatorStudio: false,
       createdAt: now,
       updatedAt: now,
     };

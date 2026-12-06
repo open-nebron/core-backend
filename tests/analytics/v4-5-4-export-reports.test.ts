@@ -99,6 +99,7 @@ describe('Analytics Exports, Custom Ranges, Comparison & Scheduled Reports (Stag
         username: 'creator_v454',
         name: 'Creator V454',
         isAdmin: false,
+        enableCreatorStudio: true,
         followerCount: 15,
         createdAt: created120dAgo,
         updatedAt: now,
@@ -108,6 +109,7 @@ describe('Analytics Exports, Custom Ranges, Comparison & Scheduled Reports (Stag
         username: 'viewer_v454',
         name: 'Viewer V454',
         isAdmin: false,
+        enableCreatorStudio: true,
         followerCount: 2,
         createdAt: now, // freshly created today (useful for testing accountCreation - 1 day check)
         updatedAt: now,

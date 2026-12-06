@@ -47,6 +47,7 @@ export interface ProfileDocument {
   verifiedBy?: string | null;
   verificationCategory?: string | null;
   isPrivate?: boolean;
+  enableCreatorStudio?: boolean;
   phone_hash?: string | null;
   createdAt: Date;
   updatedAt: Date;
@@ -1125,6 +1126,12 @@ export async function initMongoIndexes(database: Db): Promise<void> {
   await database.collection<ProfileDocument>('profiles').updateMany(
     { isPrivate: { $exists: false } },
     { $set: { isPrivate: false } }
+  );
+
+  // AUTOE2E-2: Creator Studio opt-in default false for existing profiles
+  await database.collection<ProfileDocument>('profiles').updateMany(
+    { enableCreatorStudio: { $exists: false } },
+    { $set: { enableCreatorStudio: false } }
   );
 
   const followRequests = database.collection<FollowRequestDocument>('follow_requests');

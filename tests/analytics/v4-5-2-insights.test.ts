@@ -126,6 +126,7 @@ describe('Enhanced Creator Analytics Insights (Stage V4.5-2)', () => {
         userId: creatorA,
         username: 'creator_v452',
         name: 'Creator A',
+        enableCreatorStudio: true,
         language: 'en',
         theme: 'dark',
         avatarKey: null,

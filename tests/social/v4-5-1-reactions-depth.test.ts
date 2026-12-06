@@ -40,6 +40,7 @@ describe('Social & Analytics V4.5-1 — Comment Reactions & Engagement Depth', (
           followerCount: 0,
           followingCount: 0,
           postCount: 0,
+          enableCreatorStudio: true,
           createdAt: new Date(),
           updatedAt: new Date(),
         },

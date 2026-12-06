@@ -343,7 +343,10 @@ export async function runAnalyticsRollup(
     for (const uid of creatorIdList) {
       const bucket = creatorItemBuckets.get(uid)!;
       const profile = profileMap.get(uid);
-      const totalFollowers = profile?.followerCount ?? 0;
+      if (!profile || profile.isPrivate || !profile.enableCreatorStudio) {
+        continue;
+      }
+      const totalFollowers = profile.followerCount ?? 0;
 
       try {
         await creatorStatsCol.updateOne(
