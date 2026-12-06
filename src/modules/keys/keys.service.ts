@@ -50,6 +50,10 @@ export const consumePreKeyBodySchema = z.object({
   preKeyId: z.number().int().nonnegative(),
 });
 
+export const keyStatusBodySchema = z.object({
+  userIds: z.array(z.string().min(1)).max(500),
+});
+
 export type PublishKeysInput = z.infer<typeof publishKeysBodySchema>;
 export type ReplenishKeysInput = z.infer<typeof replenishKeysBodySchema>;
 
@@ -269,6 +273,33 @@ export class KeysService {
       deviceId,
       removedAt: new Date().toISOString(),
     });
+  }
+
+  /**
+   * Returns a map of userId -> boolean indicating whether each user has at least one published E2E device bundle.
+   */
+  async getKeyStatusForUsers(userIds: string[]): Promise<{ status: Record<string, boolean> }> {
+    const unique = Array.from(new Set(userIds.filter(Boolean)));
+    const status: Record<string, boolean> = {};
+    for (const uid of unique) {
+      status[uid] = false;
+    }
+    if (unique.length === 0) {
+      return { status };
+    }
+
+    const col = getUserKeysCollection();
+    const docs = await col
+      .find({ userId: { $in: unique } }, { projection: { userId: 1 } })
+      .toArray();
+
+    for (const doc of docs) {
+      if (doc.userId) {
+        status[doc.userId] = true;
+      }
+    }
+
+    return { status };
   }
 }
 

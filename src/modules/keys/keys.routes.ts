@@ -9,6 +9,7 @@ import {
 import {
   consumePreKeyBodySchema,
   defaultKeysService,
+  keyStatusBodySchema,
   KeysService,
   publishKeysBodySchema,
   replenishKeysBodySchema,
@@ -51,6 +52,23 @@ export function buildKeysRoutes(service: KeysService = defaultKeysService): Fast
       },
       async (request, reply) => {
         const result = await service.listOwnDevices(request.user.userId);
+        return reply.status(200).send(result);
+      }
+    );
+
+    // POST /keys/status
+    app.post(
+      '/keys/status',
+      {
+        preHandler: [authenticateRequest, keysGetRateLimiter],
+        schema: {
+          description: 'Batch check whether user IDs have published E2E encryption keys',
+          tags: ['Keys'],
+        },
+      },
+      async (request, reply) => {
+        const body = keyStatusBodySchema.parse(request.body ?? {});
+        const result = await service.getKeyStatusForUsers(body.userIds);
         return reply.status(200).send(result);
       }
     );

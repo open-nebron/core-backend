@@ -79,6 +79,10 @@ const recentlyGainedFollowersSchema = z.object({
   limit: z.coerce.number().int().min(1).max(100).default(50),
 });
 
+const keysStatusSchema = z.object({
+  userIds: z.array(z.string().min(1)).max(500),
+});
+
 export function createInternalRoutes(service: InternalService = defaultInternalService): FastifyPluginAsync {
   return async (app: FastifyInstance) => {
     app.addHook('preHandler', async (request, reply) => {
@@ -231,6 +235,20 @@ export function createInternalRoutes(service: InternalService = defaultInternalS
           body.excludeUserIds,
           body.limit
         );
+      }
+    );
+
+    app.post(
+      '/internal/keys/status',
+      {
+        schema: {
+          description: 'Batch check published E2E device key presence for a list of users',
+          tags: ['Internal'],
+        },
+      },
+      async (request) => {
+        const body = keysStatusSchema.parse(request.body ?? {});
+        return service.getKeyStatusForUsers(body.userIds);
       }
     );
   };

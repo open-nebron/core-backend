@@ -13,6 +13,7 @@ import {
   getReportsCollection,
   getSavedPostsCollection,
   getSavedReelsCollection,
+  getUserKeysCollection,
   type PostDocument,
   type ProfileDocument,
   type ReelDocument,
@@ -745,6 +746,27 @@ export class InternalService {
     }
 
     return { users: users.slice(0, limit) };
+  }
+
+  async getKeyStatusForUsers(userIds: string[]): Promise<{ status: Record<string, boolean> }> {
+    const unique = Array.from(new Set(userIds.filter(Boolean)));
+    const status: Record<string, boolean> = {};
+    for (const uid of unique) {
+      status[uid] = false;
+    }
+    if (unique.length === 0) {
+      return { status };
+    }
+
+    const docs = await getUserKeysCollection(getDb())
+      .find({ userId: { $in: unique } }, { projection: { userId: 1 } })
+      .toArray();
+    for (const doc of docs) {
+      if (doc.userId) {
+        status[doc.userId] = true;
+      }
+    }
+    return { status };
   }
 }
 
