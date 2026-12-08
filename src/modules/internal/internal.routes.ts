@@ -106,6 +106,21 @@ export function createInternalRoutes(service: InternalService = defaultInternalS
     );
 
     app.post(
+      '/internal/users/follower-ids',
+      {
+        schema: {
+          description: 'List user IDs following the target user',
+          tags: ['Internal'],
+        },
+      },
+      async (request) => {
+        const body = followingIdsSchema.parse(request.body ?? {});
+        const followerIds = await service.getFollowerIds(body.userId, body.limit);
+        return { followerIds };
+      }
+    );
+
+    app.post(
       '/internal/users/blocked-ids',
       {
         schema: {

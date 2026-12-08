@@ -121,6 +121,14 @@ export class InternalService {
     return docs.map((d) => d.followingId);
   }
 
+  async getFollowerIds(userId: string, limit: number = 2000): Promise<string[]> {
+    const docs = await getFollowsCollection(this.db())
+      .find({ followingId: userId }, { projection: { followerId: 1 } })
+      .limit(limit)
+      .toArray();
+    return docs.map((d) => d.followerId);
+  }
+
   async getBlockedIds(userId: string, limit: number = 500): Promise<string[]> {
     const repo = new RelationshipRepository(this.db());
     const col = (repo as any).getCollection();
