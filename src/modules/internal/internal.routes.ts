@@ -3,6 +3,9 @@ import { z } from 'zod';
 import { env } from '../../config/env.js';
 import { createRedisRateLimiter } from '../../plugins/rate-limit.js';
 import { InvalidInternalTokenError } from '../../utils/errors.js';
+import { defaultCommentService } from '../social/comments/service.js';
+import { defaultPostService } from '../social/posts/service.js';
+import { createBotPresignedUpload } from '../../lib/r2.js';
 import { InternalService, defaultInternalService } from './internal.service.js';
 
 function assertInternalToken(request: FastifyRequest): void {
@@ -264,6 +267,92 @@ export function createInternalRoutes(service: InternalService = defaultInternalS
       async (request) => {
         const body = keysStatusSchema.parse(request.body ?? {});
         return service.getKeyStatusForUsers(body.userIds);
+      }
+    );
+
+    app.post(
+      '/internal/user-app/posts',
+      {
+        schema: {
+          description: 'Create a feed post on behalf of a user via a delegated User App',
+          tags: ['Internal'],
+        },
+      },
+      async (request, reply) => {
+        const body = z
+          .object({
+            authorId: z.string().min(1),
+            body: z.string().min(1).max(500),
+            imageKey: z.string().nullable().optional(),
+            viaBotId: z.string().min(1),
+            viaBotName: z.string().nullable().optional(),
+          })
+          .parse(request.body ?? {});
+
+        const post = await defaultPostService.createPost(body.authorId, body.body, body.imageKey, {
+          id: body.viaBotId,
+          name: body.viaBotName ?? null,
+        });
+        return reply.status(201).send(post);
+      }
+    );
+
+    app.post(
+      '/internal/user-app/comments',
+      {
+        schema: {
+          description: 'Create a comment on behalf of a user via a delegated User App',
+          tags: ['Internal'],
+        },
+      },
+      async (request, reply) => {
+        const body = z
+          .object({
+            authorId: z.string().min(1),
+            postId: z.string().min(1),
+            body: z.string().min(1).max(300),
+            parentCommentId: z.string().nullable().optional(),
+            viaBotId: z.string().min(1),
+            viaBotName: z.string().nullable().optional(),
+          })
+          .parse(request.body ?? {});
+
+        const comment = await defaultCommentService.createComment(
+          body.authorId,
+          body.postId,
+          body.body,
+          body.parentCommentId,
+          { id: body.viaBotId, name: body.viaBotName ?? null }
+        );
+        return reply.status(201).send(comment);
+      }
+    );
+
+    app.post(
+      '/internal/bot/upload-slot',
+      {
+        schema: {
+          description: 'Create a presigned R2/MinIO upload URL + fileKey for a bot attachment',
+          tags: ['Internal'],
+        },
+      },
+      async (request, reply) => {
+        const body = z
+          .object({
+            botId: z.string().min(1),
+            filename: z.string().trim().min(1).max(160),
+            contentType: z.string().trim().min(1).max(120).optional().default('application/octet-stream'),
+            maxBytes: z.coerce.number().int().min(1).max(50 * 1024 * 1024).optional(),
+          })
+          .parse(request.body ?? {});
+
+        const slot = await createBotPresignedUpload(
+          body.botId,
+          body.filename,
+          body.contentType,
+          body.maxBytes
+        );
+        return reply.status(201).send(slot);
       }
     );
   };

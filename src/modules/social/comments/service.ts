@@ -79,6 +79,8 @@ export interface CommentResponse {
   editedAt?: string | null;
   mentions?: string[];
   hashtags?: string[];
+  viaBotId?: string | null;
+  viaBotName?: string | null;
   deleted?: boolean;
   createdAt: string;
   author: CommentAuthor;
@@ -304,7 +306,8 @@ export class CommentService {
     targetType: 'post' | 'reel',
     targetIdStr: string,
     rawBody: string,
-    rawParentCommentId?: string | null
+    rawParentCommentId?: string | null,
+    viaBot?: { id: string; name?: string | null } | null
   ): Promise<CommentResponse> {
     const target = await this.resolveTarget(viewerId, targetType, targetIdStr);
 
@@ -355,6 +358,7 @@ export class CommentService {
           editedAt: null,
           mentions,
           hashtags,
+          ...(viaBot?.id ? { viaBotId: viaBot.id, viaBotName: viaBot.name ?? null } : {}),
           deleted: false,
           createdAt: now,
         },
@@ -461,6 +465,7 @@ export class CommentService {
       editedAt: null,
       mentions,
       hashtags,
+      ...(viaBot?.id ? { viaBotId: viaBot.id, viaBotName: viaBot.name ?? null } : {}),
       deleted: false,
       createdAt: now.toISOString(),
       author: this.formatAuthor(profileMap.get(viewerId), viewerId),
@@ -519,9 +524,17 @@ export class CommentService {
     viewerId: string,
     postIdStr: string,
     rawBody: string,
-    parentCommentId?: string | null
+    parentCommentId?: string | null,
+    viaBot?: { id: string; name?: string | null } | null
   ): Promise<CommentResponse> {
-    return this.createThreadedComment(viewerId, 'post', postIdStr, rawBody, parentCommentId);
+    return this.createThreadedComment(
+      viewerId,
+      'post',
+      postIdStr,
+      rawBody,
+      parentCommentId,
+      viaBot
+    );
   }
 
   async createReelComment(
@@ -586,6 +599,9 @@ export class CommentService {
       editedAt: doc.editedAt ? this.toIsoString(doc.editedAt) : null,
       mentions: doc.deleted ? [] : (doc.mentions ?? []),
       hashtags: doc.deleted ? [] : (doc.hashtags ?? []),
+      ...(doc.viaBotId && !doc.deleted
+        ? { viaBotId: doc.viaBotId, viaBotName: doc.viaBotName ?? null }
+        : {}),
       deleted: Boolean(doc.deleted),
       createdAt: this.toIsoString(doc.createdAt),
       author,

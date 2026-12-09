@@ -4,9 +4,11 @@ import {
   HeadObjectCommand,
   DeleteObjectCommand,
   ListObjectsV2Command,
+  PutObjectCommand,
   type HeadObjectCommandOutput,
 } from '@aws-sdk/client-s3';
 import { createPresignedPost, type PresignedPost } from '@aws-sdk/s3-presigned-post';
+import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { env } from '../config/env.js';
 
 export type MediaKind = 'avatar' | 'banner' | 'post' | 'story' | 'reel';
@@ -227,4 +229,78 @@ export function resolveMediaUrl(
     return computePublicUrl(objectKey, updatedAt);
   }
   return storedUrl ?? null;
+}
+
+export interface BotPresignedUploadSlot {
+  uploadUrl: string;
+  method: 'PUT';
+  postUrl: string;
+  fields: Record<string, string>;
+  fileKey: string;
+  filename: string;
+  publicUrl: string | null;
+  expiresAt: string;
+  maxBytes: number;
+}
+
+/**
+ * Generates a presigned R2/S3 PUT & POST upload slot for bot file attachments.
+ */
+export async function createBotPresignedUpload(
+  botId: string,
+  filename: string,
+  contentType: string = 'application/octet-stream',
+  maxBytes: number = 25 * 1024 * 1024
+): Promise<BotPresignedUploadSlot> {
+  const s3 = getS3Client();
+  const safeName = filename.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 120) || 'attachment.bin';
+  const fileKey = `bots/${botId}/${crypto.randomUUID()}-${safeName}`;
+  const expiresInSeconds = 300;
+
+  let uploadUrl = await getSignedUrl(
+    s3,
+    new PutObjectCommand({
+      Bucket: env.R2_BUCKET,
+      Key: fileKey,
+      ContentType: contentType,
+    }),
+    { expiresIn: expiresInSeconds }
+  );
+
+  const presignedPost = await createPresignedPost(s3, {
+    Bucket: env.R2_BUCKET,
+    Key: fileKey,
+    Conditions: [
+      ['content-length-range', 1, maxBytes],
+      ['eq', '$key', fileKey],
+    ],
+    Fields: { key: fileKey },
+    Expires: expiresInSeconds,
+  });
+
+  const rewriteEndpoint = (raw: string): string => {
+    if (env.R2_CLIENT_ENDPOINT) {
+      return raw.replace(env.R2_ENDPOINT, env.R2_CLIENT_ENDPOINT);
+    }
+    if (raw.includes('://minio:')) {
+      return raw.replace('://minio:', '://localhost:');
+    }
+    return raw;
+  };
+
+  uploadUrl = rewriteEndpoint(uploadUrl);
+  const postUrl = rewriteEndpoint(presignedPost.url);
+  const expiresAt = new Date(Date.now() + expiresInSeconds * 1000).toISOString();
+
+  return {
+    uploadUrl,
+    method: 'PUT',
+    postUrl,
+    fields: presignedPost.fields,
+    fileKey,
+    filename: safeName,
+    publicUrl: computePublicUrl(fileKey),
+    expiresAt,
+    maxBytes,
+  };
 }

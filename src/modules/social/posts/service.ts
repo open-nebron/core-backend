@@ -61,6 +61,8 @@ export interface PostResponse {
   savedByViewer: boolean;
   savedAt?: string;
   comments?: CommentResponse[];
+  viaBotId?: string | null;
+  viaBotName?: string | null;
   createdAt: string;
   updatedAt?: string;
   author: AuthorSummary;
@@ -122,7 +124,8 @@ export class PostService {
   async createPost(
     authorId: string,
     rawBody: string,
-    imageKey?: string | null
+    imageKey?: string | null,
+    viaBot?: { id: string; name?: string | null } | null
   ): Promise<PostResponse> {
     const body = sanitizePostBody(rawBody);
     if (!body || body.length < 1) {
@@ -198,6 +201,7 @@ export class PostService {
           commentCount: 0,
           saveCount: 0,
           shareCount: 0,
+          ...(viaBot?.id ? { viaBotId: viaBot.id, viaBotName: viaBot.name ?? null } : {}),
           deleted: false,
           createdAt: now,
           updatedAt: now,
@@ -260,6 +264,7 @@ export class PostService {
       likedByViewer: false,
       savedByViewer: false,
       comments: [],
+      ...(viaBot?.id ? { viaBotId: viaBot.id, viaBotName: viaBot.name ?? null } : {}),
       createdAt: now.toISOString(),
       author: {
         userId: authorId,
@@ -322,6 +327,7 @@ export class PostService {
         likedByViewer: options.likedAllTrue ? true : likedSet.has(pid),
         savedByViewer: options.savedAllTrue ? true : savedSet.has(pid),
         comments: commentsMap.get(pid) || [],
+        ...(p.viaBotId ? { viaBotId: p.viaBotId, viaBotName: p.viaBotName ?? null } : {}),
         createdAt: p.createdAt instanceof Date ? p.createdAt.toISOString() : new Date(p.createdAt).toISOString(),
         updatedAt: p.updatedAt instanceof Date ? p.updatedAt.toISOString() : new Date(p.updatedAt).toISOString(),
         author: {

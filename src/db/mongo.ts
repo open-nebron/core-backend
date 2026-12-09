@@ -134,6 +134,8 @@ export interface PostDocument {
   commentCount: number;
   saveCount?: number;
   shareCount?: number;
+  viaBotId?: string | null;
+  viaBotName?: string | null;
   deleted: boolean;
   createdAt: Date;
   updatedAt: Date;
@@ -164,6 +166,8 @@ export interface CommentDocument {
   editedAt?: Date | null;
   mentions?: string[];
   hashtags?: string[];
+  viaBotId?: string | null;
+  viaBotName?: string | null;
   deleted: boolean;
   createdAt: Date;
 }
@@ -499,6 +503,8 @@ export interface ReelDocument {
   commentCount: number;
   saveCount?: number;
   shareCount?: number;
+  viaBotId?: string | null;
+  viaBotName?: string | null;
   deleted: boolean;
   deletedAt?: Date | null;
   r2DeletedAt?: Date | null;
