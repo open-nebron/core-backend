@@ -48,6 +48,8 @@ export interface ProfileDocument {
   verificationCategory?: string | null;
   isPrivate?: boolean;
   enableCreatorStudio?: boolean;
+  focus_auto_reply?: string | null;
+  focus_auto_reply_enabled?: boolean;
   phone_hash?: string | null;
   createdAt: Date;
   updatedAt: Date;

@@ -123,6 +123,8 @@ export const patchMeSchema = z
     messageRequestPolicy: z.enum(['everyone', 'known', 'nobody']).optional(),
     isPrivate: z.boolean().optional(),
     enableCreatorStudio: z.boolean().optional(),
+    focus_auto_reply: z.string().max(300).nullable().optional(),
+    focus_auto_reply_enabled: z.boolean().optional(),
   })
   .strict()
   .refine(
@@ -136,10 +138,12 @@ export const patchMeSchema = z
       data.theme !== undefined ||
       data.messageRequestPolicy !== undefined ||
       data.isPrivate !== undefined ||
-      data.enableCreatorStudio !== undefined,
+      data.enableCreatorStudio !== undefined ||
+      data.focus_auto_reply !== undefined ||
+      data.focus_auto_reply_enabled !== undefined,
     {
       message:
-        'At least one field (name, dateOfBirth, about, bio, link, language, theme, messageRequestPolicy, isPrivate, enableCreatorStudio) must be provided',
+        'At least one field (name, dateOfBirth, about, bio, link, language, theme, messageRequestPolicy, isPrivate, enableCreatorStudio, focus_auto_reply, focus_auto_reply_enabled) must be provided',
     }
   );
 

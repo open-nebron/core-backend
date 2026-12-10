@@ -186,6 +186,8 @@ export const profileRoutes: FastifyPluginAsync = async (app: FastifyInstance) =>
             messageRequestPolicy: { type: 'string', enum: ['everyone', 'known', 'nobody'] },
             isPrivate: { type: 'boolean' },
             enableCreatorStudio: { type: 'boolean' },
+            focus_auto_reply: { type: 'string', nullable: true, maxLength: 300 },
+            focus_auto_reply_enabled: { type: 'boolean' },
           },
           additionalProperties: false,
         },

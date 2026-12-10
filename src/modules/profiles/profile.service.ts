@@ -38,6 +38,8 @@ export interface ProfileResponse {
   verificationCategory?: string | null;
   isPrivate: boolean;
   enableCreatorStudio: boolean;
+  focus_auto_reply: string | null;
+  focus_auto_reply_enabled: boolean;
   createdAt: string;
   updatedAt?: string;
 }
@@ -71,6 +73,8 @@ export function formatProfileResponse(doc: ProfileDocument): ProfileResponse {
     verificationCategory: doc.verificationCategory ?? null,
     isPrivate: Boolean(doc.isPrivate),
     enableCreatorStudio: Boolean(doc.enableCreatorStudio),
+    focus_auto_reply: doc.focus_auto_reply ?? null,
+    focus_auto_reply_enabled: Boolean(doc.focus_auto_reply_enabled),
     createdAt: doc.createdAt.toISOString(),
     updatedAt: doc.updatedAt ? doc.updatedAt.toISOString() : undefined,
   };
@@ -109,6 +113,8 @@ export class ProfileService {
       messageRequestPolicy?: MessageRequestPolicy;
       isPrivate?: boolean;
       enableCreatorStudio?: boolean;
+      focus_auto_reply?: string | null;
+      focus_auto_reply_enabled?: boolean;
     }
   ): Promise<ProfileDocument> {
     const collection = getProfilesCollection();
@@ -133,6 +139,10 @@ export class ProfileService {
     if (data.messageRequestPolicy !== undefined) updateFields.messageRequestPolicy = data.messageRequestPolicy;
     if (data.isPrivate !== undefined) updateFields.isPrivate = data.isPrivate;
     if (data.enableCreatorStudio !== undefined) updateFields.enableCreatorStudio = data.enableCreatorStudio;
+    if (data.focus_auto_reply !== undefined) updateFields.focus_auto_reply = data.focus_auto_reply;
+    if (data.focus_auto_reply_enabled !== undefined) {
+      updateFields.focus_auto_reply_enabled = data.focus_auto_reply_enabled;
+    }
 
     const result = await collection.findOneAndUpdate(
       { userId },

@@ -511,6 +511,8 @@ export const userRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
               online: { type: 'boolean' },
               lastSeenAt: { type: 'string', nullable: true },
               language: { type: 'string' },
+              focus_auto_reply: { type: 'string', nullable: true },
+              focus_auto_reply_enabled: { type: 'boolean' },
               privacy: {
                 type: 'object',
                 properties: {
@@ -605,6 +607,8 @@ export const userRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
       if (isSelf || isInternal) {
         responseObj.privacy = privacy;
         responseObj.language = doc.language || env.DEFAULT_LANGUAGE;
+        responseObj.focus_auto_reply = doc.focus_auto_reply ?? null;
+        responseObj.focus_auto_reply_enabled = Boolean(doc.focus_auto_reply_enabled);
       }
 
       if (includeOnline && doc.online !== undefined) {
