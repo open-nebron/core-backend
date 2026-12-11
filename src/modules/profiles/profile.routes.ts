@@ -22,6 +22,7 @@ import {
   type PatchPrivacyInput,
 } from './profile.schema.js';
 import { formatProfileResponse, profileService } from './profile.service.js';
+import { getRawPresenceState } from '../users/presence-privacy.js';
 import { validateUsername } from './username.rules.js';
 import { BadRequestError, ForbiddenError, NotFoundError } from '../../utils/errors.js';
 import {
@@ -141,6 +142,10 @@ export const profileRoutes: FastifyPluginAsync = async (app: FastifyInstance) =>
               verificationCategory: { type: 'string', nullable: true },
               isPrivate: { type: 'boolean' },
               enableCreatorStudio: { type: 'boolean' },
+              presenceVisibility: { type: 'string', enum: ['everyone', 'followers', 'mutuals', 'nobody'] },
+              presence: { type: 'string', enum: ['active', 'away', 'focus', 'hidden', 'offline'] },
+              focus_auto_reply: { type: 'string', nullable: true },
+              focus_auto_reply_enabled: { type: 'boolean' },
               followerCount: { type: 'integer' },
               followingCount: { type: 'integer' },
               postCount: { type: 'integer' },
@@ -161,7 +166,11 @@ export const profileRoutes: FastifyPluginAsync = async (app: FastifyInstance) =>
         throw new NotFoundError('Profile not found', 'profile_not_found');
       }
 
-      return reply.status(200).send(formatProfileResponse(profile));
+      const presence = await getRawPresenceState(userId);
+      return reply.status(200).send({
+        ...formatProfileResponse(profile),
+        presence,
+      });
     }
   );
 
@@ -186,6 +195,7 @@ export const profileRoutes: FastifyPluginAsync = async (app: FastifyInstance) =>
             messageRequestPolicy: { type: 'string', enum: ['everyone', 'known', 'nobody'] },
             isPrivate: { type: 'boolean' },
             enableCreatorStudio: { type: 'boolean' },
+            presenceVisibility: { type: 'string', enum: ['everyone', 'followers', 'mutuals', 'nobody'] },
             focus_auto_reply: { type: 'string', nullable: true, maxLength: 300 },
             focus_auto_reply_enabled: { type: 'boolean' },
           },

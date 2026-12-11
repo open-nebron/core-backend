@@ -4,6 +4,7 @@ import { env } from '../config/env.js';
 export type UserTheme = 'light' | 'dark' | 'system';
 export type MessageRequestPolicy = 'everyone' | 'known' | 'nobody';
 export type PrivacyVisibility = 'everyone' | 'contacts' | 'nobody';
+export type PresenceVisibility = 'everyone' | 'followers' | 'mutuals' | 'nobody';
 
 export interface UserPrivacy {
   showOnlineStatus: PrivacyVisibility;
@@ -31,6 +32,7 @@ export interface ProfileDocument {
   theme: UserTheme;
   messageRequestPolicy?: MessageRequestPolicy;
   privacy?: UserPrivacy;
+  presenceVisibility?: PresenceVisibility;
   online?: boolean;
   lastSeenAt?: Date | string | null;
   avatarKey: string | null;

@@ -26,6 +26,7 @@ import { getRedisClient } from '../../db/redis.js';
 import { REEL_VIEWS_BUFFER_KEY } from '../../jobs/reel-jobs.js';
 import { getBlockedUserIds, isBlockedPair } from '../social/block-filter.js';
 import { defaultAnalyticsService } from '../analytics/analytics.service.js';
+import { resolveProfilePresence } from './presence-privacy.js';
 import {
   canViewPrivateContent,
   getViewerRelationToTarget,
@@ -425,6 +426,15 @@ export const userRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
 
       const relation = await getViewerRelationToTarget(viewerId, doc.userId);
       const canView = await canViewPrivateContent(viewerId, doc.userId);
+      const isSelf = Boolean(viewerId && viewerId === doc.userId);
+      const presence = await resolveProfilePresence({
+        targetUserId: doc.userId,
+        viewerId,
+        presenceVisibility: doc.presenceVisibility,
+        isBlocked: false,
+        isFollowingViewer: relation.isFollowedBy,
+        isFollowedByViewer: relation.isFollowing,
+      });
 
       if (doc.isPrivate && !canView) {
         return reply.status(200).send({
@@ -434,6 +444,7 @@ export const userRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
           avatarUrl: computePublicUrl(doc.avatarKey, doc.updatedAt),
           verified: Boolean(doc.verified),
           isPrivate: true,
+          presence,
           followerCount: doc.followerCount ?? 0,
           followingCount: doc.followingCount ?? 0,
           isFollowingViewer: relation.isFollowedBy,
@@ -452,6 +463,8 @@ export const userRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
         verified: Boolean(doc.verified),
         verificationCategory: doc.verificationCategory ?? null,
         isPrivate: Boolean(doc.isPrivate),
+        presence,
+        ...(isSelf ? { presenceVisibility: doc.presenceVisibility ?? 'everyone' } : {}),
         bannerUrl: computePublicUrl(doc.bannerKey, doc.updatedAt),
         bio: doc.bio ?? null,
         about: doc.about ?? null,
@@ -545,6 +558,18 @@ export const userRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
 
       const relation = await getViewerRelationToTarget(viewerId, doc.userId);
       const canView = isInternal || (await canViewPrivateContent(viewerId, doc.userId));
+      const isBlocked =
+        !isInternal && viewerId && !isSelf
+          ? await isBlockedPair(viewerId, doc.userId)
+          : false;
+      const presence = await resolveProfilePresence({
+        targetUserId: doc.userId,
+        viewerId: isInternal ? doc.userId : viewerId,
+        presenceVisibility: doc.presenceVisibility,
+        isBlocked,
+        isFollowingViewer: relation.isFollowedBy,
+        isFollowedByViewer: relation.isFollowing,
+      });
 
       if (doc.isPrivate && !canView) {
         return reply.status(200).send({
@@ -554,6 +579,7 @@ export const userRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
           avatarUrl: computePublicUrl(doc.avatarKey, doc.updatedAt),
           verified: Boolean(doc.verified),
           isPrivate: true,
+          presence,
           followerCount: doc.followerCount ?? 0,
           followingCount: doc.followingCount ?? 0,
           isFollowingViewer: relation.isFollowedBy,
@@ -596,6 +622,7 @@ export const userRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
         verified: Boolean(doc.verified),
         verificationCategory: doc.verificationCategory ?? null,
         isPrivate: Boolean(doc.isPrivate),
+        presence,
         bannerUrl: computePublicUrl(doc.bannerKey, doc.updatedAt),
         bio: doc.bio ?? null,
         about: doc.about ?? null,
@@ -606,6 +633,7 @@ export const userRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
 
       if (isSelf || isInternal) {
         responseObj.privacy = privacy;
+        responseObj.presenceVisibility = doc.presenceVisibility ?? 'everyone';
         responseObj.language = doc.language || env.DEFAULT_LANGUAGE;
         responseObj.focus_auto_reply = doc.focus_auto_reply ?? null;
         responseObj.focus_auto_reply_enabled = Boolean(doc.focus_auto_reply_enabled);

@@ -4,6 +4,7 @@ import {
   type UserTheme,
   type MessageRequestPolicy,
   type UserPrivacy,
+  type PresenceVisibility,
   DEFAULT_PRIVACY,
 } from '../../db/mongo.js';
 import { getRedisClient } from '../../db/redis.js';
@@ -38,6 +39,7 @@ export interface ProfileResponse {
   verificationCategory?: string | null;
   isPrivate: boolean;
   enableCreatorStudio: boolean;
+  presenceVisibility: PresenceVisibility;
   focus_auto_reply: string | null;
   focus_auto_reply_enabled: boolean;
   createdAt: string;
@@ -73,6 +75,7 @@ export function formatProfileResponse(doc: ProfileDocument): ProfileResponse {
     verificationCategory: doc.verificationCategory ?? null,
     isPrivate: Boolean(doc.isPrivate),
     enableCreatorStudio: Boolean(doc.enableCreatorStudio),
+    presenceVisibility: doc.presenceVisibility ?? 'everyone',
     focus_auto_reply: doc.focus_auto_reply ?? null,
     focus_auto_reply_enabled: Boolean(doc.focus_auto_reply_enabled),
     createdAt: doc.createdAt.toISOString(),
@@ -113,6 +116,7 @@ export class ProfileService {
       messageRequestPolicy?: MessageRequestPolicy;
       isPrivate?: boolean;
       enableCreatorStudio?: boolean;
+      presenceVisibility?: PresenceVisibility;
       focus_auto_reply?: string | null;
       focus_auto_reply_enabled?: boolean;
     }
@@ -139,6 +143,7 @@ export class ProfileService {
     if (data.messageRequestPolicy !== undefined) updateFields.messageRequestPolicy = data.messageRequestPolicy;
     if (data.isPrivate !== undefined) updateFields.isPrivate = data.isPrivate;
     if (data.enableCreatorStudio !== undefined) updateFields.enableCreatorStudio = data.enableCreatorStudio;
+    if (data.presenceVisibility !== undefined) updateFields.presenceVisibility = data.presenceVisibility;
     if (data.focus_auto_reply !== undefined) updateFields.focus_auto_reply = data.focus_auto_reply;
     if (data.focus_auto_reply_enabled !== undefined) {
       updateFields.focus_auto_reply_enabled = data.focus_auto_reply_enabled;
@@ -283,6 +288,7 @@ export class ProfileService {
       verificationCategory: null,
       isPrivate: false,
       enableCreatorStudio: false,
+      presenceVisibility: 'everyone',
       createdAt: now,
       updatedAt: now,
     };
