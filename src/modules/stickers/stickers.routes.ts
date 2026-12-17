@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyPluginAsync, FastifyRequest } from 'fastify';
 import { env } from '../../config/env.js';
-import { authenticateRequest } from '../../auth/hook.js';
+import { authenticateRequest, optionalAuthenticateRequest } from '../../auth/hook.js';
 import { InvalidInternalTokenError } from '../../utils/errors.js';
 import {
   confirmUploadRateLimiter,
@@ -16,9 +16,12 @@ const stickerReadRateLimiter = createRedisRateLimiter({
 });
 import {
   defaultStickerService,
+  stickerCopySchema,
   stickerItemConfirmSchema,
   stickerItemUploadUrlSchema,
   stickerPackConfirmSchema,
+  stickerPackCreateSchema,
+  stickerPackUpdateSchema,
   stickerUploadUrlSchema,
   type StickerService,
 } from './stickers.service.js';
@@ -37,6 +40,23 @@ function assertInternalToken(request: FastifyRequest): void {
 
 export function buildStickerRoutes(service: StickerService = defaultStickerService): FastifyPluginAsync {
   return async (app: FastifyInstance) => {
+    // 0. POST /sticker-packs (direct metadata pack creation used by mobile settings)
+    app.post(
+      '/sticker-packs',
+      {
+        preHandler: [authenticateRequest, confirmUploadRateLimiter],
+        schema: {
+          description: 'Create a sticker pack directly by title/name',
+          tags: ['Stickers'],
+        },
+      },
+      async (request, reply) => {
+        const body = stickerPackCreateSchema.parse(request.body ?? {});
+        const pack = await service.createPack(request.user.userId, body);
+        return reply.status(201).send({ pack });
+      }
+    );
+
     // 1. POST /sticker-packs/upload-url
     app.post(
       '/sticker-packs/upload-url',
@@ -77,7 +97,7 @@ export function buildStickerRoutes(service: StickerService = defaultStickerServi
       {
         preHandler: [authenticateRequest, stickerReadRateLimiter],
         schema: {
-          description: 'List sticker packs (my packs, public/trending, or space packs)',
+          description: 'List sticker packs (mine, saved, available, public/trending, or space packs)',
           tags: ['Stickers'],
         },
       },
@@ -85,21 +105,60 @@ export function buildStickerRoutes(service: StickerService = defaultStickerServi
         const query = (request.query as {
           scope?: string;
           spaceId?: string;
+          q?: string;
           includeStickers?: string;
           limit?: string;
         }) || {};
         const scope =
-          query.scope === 'public' || query.scope === 'trending' ? query.scope : 'mine';
+          query.scope === 'public' ||
+          query.scope === 'trending' ||
+          query.scope === 'saved' ||
+          query.scope === 'available'
+            ? query.scope
+            : 'mine';
         const includeStickers = query.includeStickers === '1' || query.includeStickers === 'true';
         const limit = query.limit ? Number(query.limit) : undefined;
 
         const packs = await service.listPacks(request.user.userId, {
           scope,
           spaceId: query.spaceId,
+          query: query.q,
           includeStickers,
           limit: Number.isFinite(limit) ? limit : undefined,
         });
         return reply.status(200).send({ packs });
+      }
+    );
+
+    // 3b. GET /sticker-packs/shared/:code
+    app.get<{ Params: { code: string } }>(
+      '/sticker-packs/shared/:code',
+      {
+        preHandler: [optionalAuthenticateRequest, stickerReadRateLimiter],
+        schema: {
+          description: 'Preview a shared public sticker pack by share code',
+          tags: ['Stickers'],
+        },
+      },
+      async (request, reply) => {
+        const result = await service.getSharedPack(request.params.code, request.user?.userId);
+        return reply.status(200).send(result);
+      }
+    );
+
+    // 3c. POST /sticker-packs/shared/:code/save
+    app.post<{ Params: { code: string } }>(
+      '/sticker-packs/shared/:code/save',
+      {
+        preHandler: [authenticateRequest],
+        schema: {
+          description: 'Save/install a shared public sticker pack by share code',
+          tags: ['Stickers'],
+        },
+      },
+      async (request, reply) => {
+        const result = await service.saveSharedPack(request.params.code, request.user.userId);
+        return reply.status(200).send(result);
       }
     );
 
@@ -116,6 +175,70 @@ export function buildStickerRoutes(service: StickerService = defaultStickerServi
       async (request, reply) => {
         const result = await service.getPackWithStickers(request.params.id, request.user.userId);
         return reply.status(200).send(result);
+      }
+    );
+
+    // 4b. PATCH /sticker-packs/:id
+    app.patch<{ Params: { id: string } }>(
+      '/sticker-packs/:id',
+      {
+        preHandler: [authenticateRequest],
+        schema: {
+          description: 'Update sticker pack metadata or visibility (public vs private)',
+          tags: ['Stickers'],
+        },
+      },
+      async (request, reply) => {
+        const body = stickerPackUpdateSchema.parse(request.body ?? {});
+        const pack = await service.updatePack(request.params.id, request.user.userId, body);
+        return reply.status(200).send({ pack });
+      }
+    );
+
+    // 4c. POST /sticker-packs/:id/share
+    app.post<{ Params: { id: string } }>(
+      '/sticker-packs/:id/share',
+      {
+        preHandler: [authenticateRequest],
+        schema: {
+          description: 'Get or generate share code/link for a public sticker pack',
+          tags: ['Stickers'],
+        },
+      },
+      async (request, reply) => {
+        const result = await service.sharePack(request.params.id, request.user.userId);
+        return reply.status(200).send(result);
+      }
+    );
+
+    // 4d. POST /sticker-packs/:id/save & DELETE /sticker-packs/:id/save
+    app.post<{ Params: { id: string } }>(
+      '/sticker-packs/:id/save',
+      {
+        preHandler: [authenticateRequest],
+        schema: {
+          description: 'Save/install a public sticker pack into your picker',
+          tags: ['Stickers'],
+        },
+      },
+      async (request, reply) => {
+        const result = await service.savePack(request.params.id, request.user.userId);
+        return reply.status(200).send(result);
+      }
+    );
+
+    app.delete<{ Params: { id: string } }>(
+      '/sticker-packs/:id/save',
+      {
+        preHandler: [authenticateRequest],
+        schema: {
+          description: 'Remove a saved sticker pack from your picker',
+          tags: ['Stickers'],
+        },
+      },
+      async (request, reply) => {
+        await service.unsavePack(request.params.id, request.user.userId);
+        return reply.status(204).send();
       }
     );
 
@@ -218,6 +341,108 @@ export function buildStickerRoutes(service: StickerService = defaultStickerServi
           desiredPublic
         );
         return reply.status(200).send({ pack });
+      }
+    );
+
+    // 10. Individual Sticker Actions (Favorites, Search, Chat Hold Inspection, Copy to Pack)
+    app.get(
+      '/stickers/favorites',
+      {
+        preHandler: [authenticateRequest, stickerReadRateLimiter],
+        schema: {
+          description: 'List user favorite stickers',
+          tags: ['Stickers'],
+        },
+      },
+      async (request, reply) => {
+        const favorites = await service.listFavorites(request.user.userId);
+        return reply.status(200).send({ favorites });
+      }
+    );
+
+    app.get(
+      '/stickers/search',
+      {
+        preHandler: [authenticateRequest, stickerReadRateLimiter],
+        schema: {
+          description: 'Search accessible and public stickers by name or pack',
+          tags: ['Stickers'],
+        },
+      },
+      async (request, reply) => {
+        const query = (request.query as { q?: string; limit?: string }) || {};
+        const limit = query.limit ? Number(query.limit) : undefined;
+        const stickers = await service.searchStickers(
+          request.user.userId,
+          query.q || '',
+          Number.isFinite(limit) ? limit : undefined
+        );
+        return reply.status(200).send({ stickers });
+      }
+    );
+
+    app.get<{ Params: { stickerId: string } }>(
+      '/stickers/:stickerId/info',
+      {
+        preHandler: [authenticateRequest, stickerReadRateLimiter],
+        schema: {
+          description: 'Inspect sticker & pack info (respecting private pack boundaries)',
+          tags: ['Stickers'],
+        },
+      },
+      async (request, reply) => {
+        const info = await service.inspectSticker(request.params.stickerId, request.user.userId);
+        return reply.status(200).send(info);
+      }
+    );
+
+    app.post<{ Params: { stickerId: string } }>(
+      '/stickers/:stickerId/favorite',
+      {
+        preHandler: [authenticateRequest],
+        schema: {
+          description: 'Favorite a sticker for quick access in chat',
+          tags: ['Stickers'],
+        },
+      },
+      async (request, reply) => {
+        const res = await service.addFavorite(request.params.stickerId, request.user.userId);
+        return reply.status(200).send(res);
+      }
+    );
+
+    app.delete<{ Params: { stickerId: string } }>(
+      '/stickers/:stickerId/favorite',
+      {
+        preHandler: [authenticateRequest],
+        schema: {
+          description: 'Remove a sticker from favorites',
+          tags: ['Stickers'],
+        },
+      },
+      async (request, reply) => {
+        await service.removeFavorite(request.params.stickerId, request.user.userId);
+        return reply.status(204).send();
+      }
+    );
+
+    app.post<{ Params: { stickerId: string } }>(
+      '/stickers/:stickerId/copy',
+      {
+        preHandler: [authenticateRequest, confirmUploadRateLimiter],
+        schema: {
+          description: 'Copy a public or own sticker into one of your packs',
+          tags: ['Stickers'],
+        },
+      },
+      async (request, reply) => {
+        const body = stickerCopySchema.parse(request.body ?? {});
+        const result = await service.copyStickerToPack(
+          request.params.stickerId,
+          request.user.userId,
+          body
+        );
+        return reply.status(201).send(result);
       }
     );
 

@@ -238,10 +238,13 @@ export interface StickerPackDocument {
   ownerType: StickerPackOwnerType;
   spaceId?: string | null;
   name: string;
+  description?: string;
   coverStickerKey: string;
   coverStickerUrl: string;
   isPublic: boolean;
+  shareCode?: string | null;
   usageCount?: number;
+  installCount?: number;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -257,6 +260,21 @@ export interface StickerDocument {
   width: number;
   height: number;
   sizeBytes: number;
+  createdAt: Date;
+}
+
+export interface UserSavedStickerPackDocument {
+  _id?: any;
+  userId: string;
+  packId: string;
+  addedAt: Date;
+}
+
+export interface UserFavoriteStickerDocument {
+  _id?: any;
+  userId: string;
+  stickerId: string;
+  packId: string;
   createdAt: Date;
 }
 
@@ -1172,6 +1190,14 @@ export async function initMongoIndexes(database: Db): Promise<void> {
     { isPublic: 1, usageCount: -1, createdAt: -1 },
     { name: 'idx_sticker_packs_isPublic_trending' }
   );
+  await stickerPacks.createIndex(
+    { shareCode: 1 },
+    {
+      unique: true,
+      partialFilterExpression: { shareCode: { $type: 'string' } },
+      name: 'idx_sticker_packs_shareCode_unique',
+    }
+  );
 
   const stickers = database.collection<StickerDocument>('stickers');
   await stickers.createIndex(
@@ -1181,6 +1207,26 @@ export async function initMongoIndexes(database: Db): Promise<void> {
   await stickers.createIndex(
     { id: 1 },
     { unique: true, name: 'idx_stickers_id_unique' }
+  );
+
+  const savedStickerPacks = database.collection<UserSavedStickerPackDocument>('user_saved_sticker_packs');
+  await savedStickerPacks.createIndex(
+    { userId: 1, packId: 1 },
+    { unique: true, name: 'idx_saved_sticker_packs_user_pack_unique' }
+  );
+  await savedStickerPacks.createIndex(
+    { userId: 1, addedAt: -1 },
+    { name: 'idx_saved_sticker_packs_user_added' }
+  );
+
+  const favoriteStickers = database.collection<UserFavoriteStickerDocument>('user_favorite_stickers');
+  await favoriteStickers.createIndex(
+    { userId: 1, stickerId: 1 },
+    { unique: true, name: 'idx_favorite_stickers_user_sticker_unique' }
+  );
+  await favoriteStickers.createIndex(
+    { userId: 1, createdAt: -1 },
+    { name: 'idx_favorite_stickers_user_created' }
   );
 
   // V6-4: Contact sync uploads, invites, and referrals
@@ -1468,6 +1514,18 @@ export function getStickerPacksCollection(dbInstance?: Db): Collection<StickerPa
 
 export function getStickersCollection(dbInstance?: Db): Collection<StickerDocument> {
   return (dbInstance ?? getDb()).collection<StickerDocument>('stickers');
+}
+
+export function getUserSavedStickerPacksCollection(
+  dbInstance?: Db
+): Collection<UserSavedStickerPackDocument> {
+  return (dbInstance ?? getDb()).collection<UserSavedStickerPackDocument>('user_saved_sticker_packs');
+}
+
+export function getUserFavoriteStickersCollection(
+  dbInstance?: Db
+): Collection<UserFavoriteStickerDocument> {
+  return (dbInstance ?? getDb()).collection<UserFavoriteStickerDocument>('user_favorite_stickers');
 }
 
 export function getContactsUploadsCollection(dbInstance?: Db): Collection<ContactsUploadDocument> {

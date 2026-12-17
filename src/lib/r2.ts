@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import {
   S3Client,
+  CopyObjectCommand,
   HeadObjectCommand,
   DeleteObjectCommand,
   ListObjectsV2Command,
@@ -199,6 +200,18 @@ export async function deleteObject(objectKey: string): Promise<void> {
   } catch (err: any) {
     console.warn(`[R2] Warning: failed to delete object '${objectKey}':`, err.message);
   }
+}
+
+export async function copyObject(sourceKey: string, destinationKey: string): Promise<void> {
+  const s3 = getS3Client();
+  const safeSource = encodeURIComponent(sourceKey).replace(/%2F/g, '/');
+  await s3.send(
+    new CopyObjectCommand({
+      Bucket: env.R2_BUCKET,
+      CopySource: `${env.R2_BUCKET}/${safeSource}`,
+      Key: destinationKey,
+    })
+  );
 }
 
 /**

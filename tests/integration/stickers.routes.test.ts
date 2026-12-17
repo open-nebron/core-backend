@@ -70,6 +70,11 @@ describe('Animated Stickers & Packs (V6-3)', () => {
     vi.spyOn(r2Lib, 'deleteObject').mockImplementation(async (key: string) => {
       mockR2Objects.delete(key);
     });
+    vi.spyOn(r2Lib, 'copyObject').mockImplementation(async (src: string, dest: string) => {
+      const entry = mockR2Objects.get(src);
+      if (!entry) throw new Error(`Missing source key: ${src}`);
+      mockR2Objects.set(dest, { ...entry });
+    });
   });
 
   afterEach(() => {
@@ -409,5 +414,221 @@ describe('Animated Stickers & Packs (V6-3)', () => {
       headers: { Authorization: `Bearer ${tokenOutsider}` },
     });
     expect(outsiderView.statusCode).toBe(403);
+  });
+
+  it('7. POST /sticker-packs creates a sticker pack directly by title without pre-uploading cover', async () => {
+    const createRes = await app.inject({
+      method: 'POST',
+      url: '/sticker-packs',
+      headers: { Authorization: `Bearer ${tokenA}` },
+      payload: { title: 'Hello', isPublic: true },
+    });
+    expect(createRes.statusCode).toBe(201);
+    const { pack } = createRes.json();
+    expect(pack.name).toBe('Hello');
+    expect(pack.isPublic).toBe(true);
+    expect(pack.coverStickerUrl).toBe('');
+
+    const listRes = await app.inject({
+      method: 'GET',
+      url: '/sticker-packs?includeStickers=1',
+      headers: { Authorization: `Bearer ${tokenA}` },
+    });
+    expect(listRes.statusCode).toBe(200);
+    expect(listRes.json().packs.some((p: any) => p.id === pack.id && p.name === 'Hello')).toBe(true);
+
+    const deleteRes = await app.inject({
+      method: 'DELETE',
+      url: `/sticker-packs/${pack.id}`,
+      headers: { Authorization: `Bearer ${tokenA}` },
+    });
+    expect(deleteRes.statusCode).toBe(204);
+  });
+
+  it('8. Advanced stickers: share links, save packs, favorites, copy to pack, search, and strict private-pack protection', async () => {
+    const privKey = `stickers/${userA}/priv-only.webp`;
+    const pubKey = `stickers/${userA}/pub-share.webp`;
+    mockR2Objects.set(privKey, { contentLength: 2048, contentType: 'image/webp' });
+    mockR2Objects.set(pubKey, { contentLength: 4096, contentType: 'image/webp' });
+
+    // User A creates a Private Pack ("only self can use")
+    const privPackRes = await app.inject({
+      method: 'POST',
+      url: '/sticker-packs',
+      headers: { Authorization: `Bearer ${tokenA}` },
+      payload: { title: 'My Secret Pack', description: 'Private only', isPublic: false },
+    });
+    expect(privPackRes.statusCode).toBe(201);
+    const privPack = privPackRes.json().pack;
+    expect(privPack.isPublic).toBe(false);
+    expect(privPack.shareCode).toBeNull();
+
+    const privStickerRes = await app.inject({
+      method: 'POST',
+      url: `/sticker-packs/${privPack.id}/stickers/confirm`,
+      headers: { Authorization: `Bearer ${tokenA}` },
+      payload: { name: 'secretwave', fileKey: privKey, width: 256, height: 256 },
+    });
+    expect(privStickerRes.statusCode).toBe(201);
+    const privSticker = privStickerRes.json().sticker;
+
+    // Sharing / saving / copying / favoriting User A's private pack/sticker as User B MUST fail
+    const sharePrivateRes = await app.inject({
+      method: 'POST',
+      url: `/sticker-packs/${privPack.id}/share`,
+      headers: { Authorization: `Bearer ${tokenA}` },
+    });
+    expect(sharePrivateRes.statusCode).toBe(403);
+
+    const savePrivateRes = await app.inject({
+      method: 'POST',
+      url: `/sticker-packs/${privPack.id}/save`,
+      headers: { Authorization: `Bearer ${tokenB}` },
+    });
+    expect(savePrivateRes.statusCode).toBe(403);
+
+    const favPrivateRes = await app.inject({
+      method: 'POST',
+      url: `/stickers/${privSticker.id}/favorite`,
+      headers: { Authorization: `Bearer ${tokenB}` },
+    });
+    expect(favPrivateRes.statusCode).toBe(403);
+
+    const copyPrivateRes = await app.inject({
+      method: 'POST',
+      url: `/stickers/${privSticker.id}/copy`,
+      headers: { Authorization: `Bearer ${tokenB}` },
+      payload: { newPackName: 'Stolen Pack' },
+    });
+    expect(copyPrivateRes.statusCode).toBe(403);
+
+    // Inspecting private sticker as User B returns redacted info & canUse=false
+    const inspectPrivateB = await app.inject({
+      method: 'GET',
+      url: `/stickers/${privSticker.id}/info`,
+      headers: { Authorization: `Bearer ${tokenB}` },
+    });
+    expect(inspectPrivateB.statusCode).toBe(200);
+    expect(inspectPrivateB.json().canUse).toBe(false);
+    expect(inspectPrivateB.json().pack.name).toBe('Private Pack');
+    expect(inspectPrivateB.json().pack.isPublic).toBe(false);
+
+    // User A creates a Public Pack, uploads a sticker, and shares it
+    const pubPackRes = await app.inject({
+      method: 'POST',
+      url: '/sticker-packs',
+      headers: { Authorization: `Bearer ${tokenA}` },
+      payload: { title: 'Public Vibes', description: 'For everyone', isPublic: true },
+    });
+    expect(pubPackRes.statusCode).toBe(201);
+    const pubPack = pubPackRes.json().pack;
+    expect(pubPack.isPublic).toBe(true);
+    expect(pubPack.shareCode).toBeTruthy();
+
+    const pubStickerRes = await app.inject({
+      method: 'POST',
+      url: `/sticker-packs/${pubPack.id}/stickers/confirm`,
+      headers: { Authorization: `Bearer ${tokenA}` },
+      payload: { name: 'partycat', fileKey: pubKey, width: 256, height: 256 },
+    });
+    const pubSticker = pubStickerRes.json().sticker;
+
+    // Share endpoint returns shareCode + sharePath
+    const shareRes = await app.inject({
+      method: 'POST',
+      url: `/sticker-packs/${pubPack.id}/share`,
+      headers: { Authorization: `Bearer ${tokenA}` },
+    });
+    expect(shareRes.statusCode).toBe(200);
+    const shareCode = shareRes.json().shareCode;
+    expect(shareRes.json().sharePath).toBe(`/stickers/pack/${shareCode}`);
+
+    // Shared preview accessible without auth and with User B auth
+    const previewAnon = await app.inject({
+      method: 'GET',
+      url: `/sticker-packs/shared/${shareCode}`,
+    });
+    expect(previewAnon.statusCode).toBe(200);
+    expect(previewAnon.json().pack.name).toBe('Public Vibes');
+    expect(previewAnon.json().stickers).toHaveLength(1);
+
+    // User B saves the shared pack, favorites the sticker, inspects it, copies it to own pack, and searches
+    const saveSharedRes = await app.inject({
+      method: 'POST',
+      url: `/sticker-packs/shared/${shareCode}/save`,
+      headers: { Authorization: `Bearer ${tokenB}` },
+    });
+    expect(saveSharedRes.statusCode).toBe(200);
+    expect(saveSharedRes.json().isSaved).toBe(true);
+
+    const savedListB = await app.inject({
+      method: 'GET',
+      url: '/sticker-packs?scope=saved&includeStickers=1',
+      headers: { Authorization: `Bearer ${tokenB}` },
+    });
+    expect(savedListB.statusCode).toBe(200);
+    expect(savedListB.json().packs.some((p: any) => p.id === pubPack.id && p.isSaved === true)).toBe(true);
+
+    const favRes = await app.inject({
+      method: 'POST',
+      url: `/stickers/${pubSticker.id}/favorite`,
+      headers: { Authorization: `Bearer ${tokenB}` },
+    });
+    expect(favRes.statusCode).toBe(200);
+
+    const inspectPubB = await app.inject({
+      method: 'GET',
+      url: `/stickers/${pubSticker.id}/info`,
+      headers: { Authorization: `Bearer ${tokenB}` },
+    });
+    expect(inspectPubB.statusCode).toBe(200);
+    expect(inspectPubB.json().canUse).toBe(true);
+    expect(inspectPubB.json().isSaved).toBe(true);
+    expect(inspectPubB.json().isFavorited).toBe(true);
+
+    const copyRes = await app.inject({
+      method: 'POST',
+      url: `/stickers/${pubSticker.id}/copy`,
+      headers: { Authorization: `Bearer ${tokenB}` },
+      payload: { newPackName: 'User B Remixes', name: 'mycat' },
+    });
+    expect(copyRes.statusCode).toBe(201);
+    expect(copyRes.json().sticker.name).toBe('mycat');
+    expect(copyRes.json().pack.name).toBe('User B Remixes');
+    expect(copyRes.json().sticker.fileKey).toMatch(new RegExp(`^stickers/${userB}/.+\\.webp$`));
+
+    const searchRes = await app.inject({
+      method: 'GET',
+      url: '/stickers/search?q=party',
+      headers: { Authorization: `Bearer ${tokenB}` },
+    });
+    expect(searchRes.statusCode).toBe(200);
+    expect(searchRes.json().stickers.some((s: any) => s.id === pubSticker.id)).toBe(true);
+
+    // User A switches Public Vibes -> Private: shareCode revoked, User B loses access & favorites filtered
+    const makePrivateRes = await app.inject({
+      method: 'PATCH',
+      url: `/sticker-packs/${pubPack.id}`,
+      headers: { Authorization: `Bearer ${tokenA}` },
+      payload: { isPublic: false },
+    });
+    expect(makePrivateRes.statusCode).toBe(200);
+    expect(makePrivateRes.json().pack.isPublic).toBe(false);
+    expect(makePrivateRes.json().pack.shareCode).toBeNull();
+
+    const oldLinkAfterPrivate = await app.inject({
+      method: 'GET',
+      url: `/sticker-packs/shared/${shareCode}`,
+      headers: { Authorization: `Bearer ${tokenB}` },
+    });
+    expect(oldLinkAfterPrivate.statusCode).toBe(404);
+
+    const favsAfterPrivateB = await app.inject({
+      method: 'GET',
+      url: '/stickers/favorites',
+      headers: { Authorization: `Bearer ${tokenB}` },
+    });
+    expect(favsAfterPrivateB.statusCode).toBe(200);
+    expect(favsAfterPrivateB.json().favorites.some((f: any) => f.sticker.id === pubSticker.id)).toBe(false);
   });
 });
