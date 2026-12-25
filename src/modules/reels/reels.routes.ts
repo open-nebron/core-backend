@@ -206,9 +206,19 @@ export const reelRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
     }
   );
 
-  // Public preview for link unfurling / OG metadata (no auth required)
+  // Public preview for link unfurling / SEO / logged-out viewer (no auth required)
   app.get<{ Params: { id: string } }>(
     '/reels/:id/preview',
+    async (request, reply) => {
+      const params = reelIdParamSchema.parse(request.params);
+      const preview = await defaultReelsService.getReelPreview(params.id);
+      return reply.status(200).send(preview);
+    }
+  );
+
+  // Alias: GET /reels/:id/public
+  app.get<{ Params: { id: string } }>(
+    '/reels/:id/public',
     async (request, reply) => {
       const params = reelIdParamSchema.parse(request.params);
       const preview = await defaultReelsService.getReelPreview(params.id);

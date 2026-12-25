@@ -1,5 +1,8 @@
 import crypto from 'node:crypto';
+import { ObjectId } from 'mongodb';
 import type { FastifyInstance, FastifyPluginAsync } from 'fastify';
+import { getDb, getPostsCollection, getProfilesCollection, getReelsCollection } from '../../db/mongo.js';
+import { resolveMediaUrl } from '../../lib/r2.js';
 import { authenticateRequest } from '../../auth/hook.js';
 import {
   checkUsernameRateLimiter,
@@ -644,6 +647,140 @@ export const profileRoutes: FastifyPluginAsync = async (app: FastifyInstance) =>
 
       const result = await profileService.updateUsername(userId, parsed.username);
       return reply.status(200).send(result);
+    }
+  );
+
+  // GET /profiles/:username/public — no-login public profile + posts/reels (never exposes activity status)
+  app.get<{ Params: { username: string } }>(
+    '/profiles/:username/public',
+    async (request, reply) => {
+      const rawUsername = request.params.username?.trim();
+      if (!rawUsername) {
+        throw new NotFoundError('Profile not found', 'profile_not_found');
+      }
+
+      const db = getDb();
+      const escaped = rawUsername.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const profile = await getProfilesCollection(db).findOne({
+        username: { $regex: `^${escaped}$`, $options: 'i' },
+      });
+      if (!profile || profile.isBanned) {
+        throw new NotFoundError('Profile not found', 'profile_not_found');
+      }
+
+      const isPrivate = Boolean(profile.isPrivate);
+      const avatarUrl = profile.avatarKey
+        ? computePublicUrl(profile.avatarKey, profile.updatedAt)
+        : null;
+
+      if (isPrivate) {
+        return reply.status(200).send({
+          profile: {
+            userId: profile.userId,
+            username: profile.username,
+            name: profile.name ?? null,
+            bio: profile.bio ?? null,
+            avatarUrl,
+            verified: Boolean(profile.verified),
+            isPrivate: true,
+            followerCount: profile.followerCount ?? 0,
+            followingCount: profile.followingCount ?? 0,
+            postCount: 0,
+          },
+          posts: [],
+          reels: [],
+        });
+      }
+
+      const [posts, reels] = await Promise.all([
+        getPostsCollection(db)
+          .find({ authorId: profile.userId, deleted: false })
+          .sort({ createdAt: -1 })
+          .limit(24)
+          .toArray(),
+        getReelsCollection(db)
+          .find({ authorId: profile.userId, deleted: false })
+          .sort({ createdAt: -1 })
+          .limit(24)
+          .toArray(),
+      ]);
+
+      return reply.status(200).send({
+        profile: {
+          userId: profile.userId,
+          username: profile.username,
+          name: profile.name ?? null,
+          bio: profile.bio ?? null,
+          avatarUrl,
+          verified: Boolean(profile.verified),
+          isPrivate: false,
+          followerCount: profile.followerCount ?? 0,
+          followingCount: profile.followingCount ?? 0,
+          postCount: posts.length,
+        },
+        posts: posts.map((p) => ({
+          id: p._id.toString(),
+          body: p.body ?? '',
+          imageUrl: resolveMediaUrl(p.imageKey, p.imageUrl),
+          likeCount: p.likeCount ?? 0,
+          commentCount: p.commentCount ?? 0,
+          createdAt: p.createdAt ? new Date(p.createdAt).toISOString() : null,
+        })),
+        reels: reels.map((r) => ({
+          id: r._id.toString(),
+          caption: r.caption ?? null,
+          thumbnailUrl: resolveMediaUrl(r.thumbnailKey, r.thumbnailUrl),
+          videoUrl: resolveMediaUrl(r.videoKey, r.videoUrl),
+          duration: r.duration ?? 0,
+          viewCount: r.viewCount ?? 0,
+          likeCount: r.likeCount ?? 0,
+          commentCount: r.commentCount ?? 0,
+          createdAt: r.createdAt ? new Date(r.createdAt).toISOString() : null,
+        })),
+      });
+    }
+  );
+
+  // GET /posts/:id/public — no-login public post view (never exposes activity status)
+  app.get<{ Params: { id: string } }>(
+    '/posts/:id/public',
+    async (request, reply) => {
+      const id = request.params.id?.trim();
+      if (!id || !ObjectId.isValid(id)) {
+        throw new NotFoundError('Post not found', 'post_not_found');
+      }
+
+      const db = getDb();
+      const post = await getPostsCollection(db).findOne({
+        _id: new ObjectId(id),
+        deleted: false,
+      });
+      if (!post) {
+        throw new NotFoundError('Post not found', 'post_not_found');
+      }
+
+      const author = await getProfilesCollection(db).findOne({ userId: post.authorId });
+      if (!author || author.isBanned || author.isPrivate) {
+        throw new NotFoundError('Post not found', 'post_not_found');
+      }
+
+      return reply.status(200).send({
+        id: post._id.toString(),
+        body: post.body ?? '',
+        imageUrl: resolveMediaUrl(post.imageKey, post.imageUrl),
+        likeCount: post.likeCount ?? 0,
+        commentCount: post.commentCount ?? 0,
+        createdAt: post.createdAt ? new Date(post.createdAt).toISOString() : null,
+        author: {
+          userId: author.userId,
+          username: author.username,
+          name: author.name ?? null,
+          avatarUrl: author.avatarKey
+            ? computePublicUrl(author.avatarKey, author.updatedAt)
+            : null,
+          verified: Boolean(author.verified),
+        },
+      });
     }
   );
 };

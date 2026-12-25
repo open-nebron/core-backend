@@ -448,7 +448,9 @@ export class ReelsService {
     return {
       id: reel._id.toString(),
       caption: reel.caption ?? null,
+      videoUrl: resolveMediaUrl(reel.videoKey, reel.videoUrl),
       thumbnailUrl: resolveMediaUrl(reel.thumbnailKey, reel.thumbnailUrl),
+      duration: reel.duration ?? 0,
       author: {
         userId: authorProfile.userId,
         username: authorProfile.username,
@@ -457,7 +459,9 @@ export class ReelsService {
         verified: Boolean(authorProfile.verified),
       },
       likeCount: reel.likeCount ?? 0,
+      commentCount: reel.commentCount ?? 0,
       viewCount: reel.viewCount ?? 0,
+      createdAt: reel.createdAt ? new Date(reel.createdAt).toISOString() : null,
     };
   }
 
