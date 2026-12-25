@@ -433,6 +433,34 @@ export class ReelsService {
     return { items, nextCursor };
   }
 
+  async getReelPreview(reelIdStr: string) {
+    const reelId = this.parseObjectId(reelIdStr);
+    const reel = await this.getReelsCol().findOne({ _id: reelId, deleted: false });
+    if (!reel) {
+      throw new NotFoundError('Reel not found', 'reel_not_found');
+    }
+
+    const authorProfile = await this.getProfilesCol().findOne({ userId: reel.authorId });
+    if (!authorProfile || authorProfile.isBanned || authorProfile.isPrivate) {
+      throw new NotFoundError('Reel not found', 'reel_not_found');
+    }
+
+    return {
+      id: reel._id.toString(),
+      caption: reel.caption ?? null,
+      thumbnailUrl: resolveMediaUrl(reel.thumbnailKey, reel.thumbnailUrl),
+      author: {
+        userId: authorProfile.userId,
+        username: authorProfile.username,
+        name: authorProfile.name ?? null,
+        avatarUrl: computePublicUrl(authorProfile.avatarKey, authorProfile.updatedAt),
+        verified: Boolean(authorProfile.verified),
+      },
+      likeCount: reel.likeCount ?? 0,
+      viewCount: reel.viewCount ?? 0,
+    };
+  }
+
   async getReelById(viewerId: string, reelIdStr: string): Promise<ReelResponse> {
     const reelId = this.parseObjectId(reelIdStr);
     const reel = await this.getReelsCol().findOne({ _id: reelId, deleted: false });

@@ -206,6 +206,16 @@ export const reelRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
     }
   );
 
+  // Public preview for link unfurling / OG metadata (no auth required)
+  app.get<{ Params: { id: string } }>(
+    '/reels/:id/preview',
+    async (request, reply) => {
+      const params = reelIdParamSchema.parse(request.params);
+      const preview = await defaultReelsService.getReelPreview(params.id);
+      return reply.status(200).send(preview);
+    }
+  );
+
   // 6. GET /reels/:id
   app.get<{ Params: { id: string } }>(
     '/reels/:id',
