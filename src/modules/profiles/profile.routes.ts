@@ -280,6 +280,44 @@ export const profileRoutes: FastifyPluginAsync = async (app: FastifyInstance) =>
     }
   );
 
+  // POST /me/bot-avatar/upload-url - Presigned upload slot for bot avatar (returns permanent publicUrl)
+  app.post<{ Body: UploadUrlInput }>(
+    '/me/bot-avatar/upload-url',
+    {
+      preHandler: [authenticateRequest, uploadUrlRateLimiter],
+      schema: {
+        description: 'Request a presigned POST slot for bot avatar upload',
+        tags: ['Media'],
+        body: {
+          type: 'object',
+          required: ['contentType', 'contentLength'],
+          properties: {
+            contentType: { type: 'string', enum: ['image/jpeg', 'image/png', 'image/webp'] },
+            contentLength: { type: 'number' },
+          },
+        },
+      },
+    },
+    async (request, reply) => {
+      const { contentType, contentLength } = uploadUrlSchema.parse(request.body);
+
+      if (contentLength > env.MAX_AVATAR_BYTES) {
+        throw new BadRequestError(
+          `Content length exceeds maximum allowed avatar size of ${env.MAX_AVATAR_BYTES} bytes`
+        );
+      }
+
+      const slot = await createPresignedUpload(
+        request.user.userId,
+        'avatar',
+        contentType,
+        contentLength
+      );
+      const publicUrl = computePublicUrl(slot.objectKey);
+      return reply.status(200).send({ ...slot, publicUrl });
+    }
+  );
+
   // POST /me/avatar/upload-url - Presigned upload slot for avatar
   app.post<{ Body: UploadUrlInput }>(
     '/me/avatar/upload-url',
