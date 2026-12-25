@@ -52,6 +52,26 @@ export interface ProfileResponse {
   updatedAt?: string;
 }
 
+export function resolvePremiumFields(doc: ProfileDocument) {
+  const active =
+    doc.premiumPlan &&
+    doc.premiumPlan !== 'free' &&
+    (!doc.premiumUntil || new Date(doc.premiumUntil) > new Date());
+  const plan: 'free' | 'crystel_lite' | 'crystel' = active ? doc.premiumPlan! : 'free';
+  return {
+    premiumPlan: plan,
+    premiumUntil: doc.premiumUntil ? new Date(doc.premiumUntil).toISOString() : null,
+    premiumBadgeLabel: active
+      ? doc.premiumBadgeLabel || (plan === 'crystel' ? 'CRYSTEL' : 'LITE')
+      : null,
+    premiumBadgeColor: active
+      ? doc.premiumBadgeColor || (plan === 'crystel' ? '#a855f7' : '#38bdf8')
+      : null,
+    driveBoostGb: active ? Number(doc.driveBoostGb || 0) : 0,
+    includedBoosts: active ? Number(doc.includedBoosts || 0) : 0,
+  };
+}
+
 export function formatProfileResponse(doc: ProfileDocument): ProfileResponse {
   let dobStr: string | null = null;
   if (doc.dateOfBirth) {
@@ -84,37 +104,7 @@ export function formatProfileResponse(doc: ProfileDocument): ProfileResponse {
     presenceVisibility: doc.presenceVisibility ?? 'everyone',
     focus_auto_reply: doc.focus_auto_reply ?? null,
     focus_auto_reply_enabled: Boolean(doc.focus_auto_reply_enabled),
-    premiumPlan:
-      doc.premiumPlan &&
-      doc.premiumPlan !== 'free' &&
-      (!doc.premiumUntil || new Date(doc.premiumUntil) > new Date())
-        ? doc.premiumPlan
-        : 'free',
-    premiumUntil: doc.premiumUntil ? new Date(doc.premiumUntil).toISOString() : null,
-    premiumBadgeLabel:
-      doc.premiumPlan &&
-      doc.premiumPlan !== 'free' &&
-      (!doc.premiumUntil || new Date(doc.premiumUntil) > new Date())
-        ? doc.premiumBadgeLabel || (doc.premiumPlan === 'crystel' ? 'CRYSTEL' : 'LITE')
-        : null,
-    premiumBadgeColor:
-      doc.premiumPlan &&
-      doc.premiumPlan !== 'free' &&
-      (!doc.premiumUntil || new Date(doc.premiumUntil) > new Date())
-        ? doc.premiumBadgeColor || (doc.premiumPlan === 'crystel' ? '#a855f7' : '#38bdf8')
-        : null,
-    driveBoostGb:
-      doc.premiumPlan &&
-      doc.premiumPlan !== 'free' &&
-      (!doc.premiumUntil || new Date(doc.premiumUntil) > new Date())
-        ? Number(doc.driveBoostGb || 0)
-        : 0,
-    includedBoosts:
-      doc.premiumPlan &&
-      doc.premiumPlan !== 'free' &&
-      (!doc.premiumUntil || new Date(doc.premiumUntil) > new Date())
-        ? Number(doc.includedBoosts || 0)
-        : 0,
+    ...resolvePremiumFields(doc),
     createdAt: doc.createdAt.toISOString(),
     updatedAt: doc.updatedAt ? doc.updatedAt.toISOString() : undefined,
   };

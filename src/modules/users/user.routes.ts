@@ -23,6 +23,7 @@ import { getUserQrPng, type QrSize } from './qr.service.js';
 import { computePublicUrl } from '../../lib/r2.js';
 import { env } from '../../config/env.js';
 import { getRedisClient } from '../../db/redis.js';
+import { resolvePremiumFields } from '../profiles/profile.service.js';
 import { REEL_VIEWS_BUFFER_KEY } from '../../jobs/reel-jobs.js';
 import { getBlockedUserIds, isBlockedPair } from '../social/block-filter.js';
 import { defaultAnalyticsService } from '../analytics/analytics.service.js';
@@ -400,6 +401,12 @@ export const userRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
               isFollowingTarget: { type: 'boolean' },
               hasPendingRequest: { type: 'boolean' },
               pendingRequestId: { type: 'string', nullable: true },
+              premiumPlan: { type: 'string', enum: ['free', 'crystel_lite', 'crystel'] },
+              premiumUntil: { type: 'string', nullable: true },
+              premiumBadgeLabel: { type: 'string', nullable: true },
+              premiumBadgeColor: { type: 'string', nullable: true },
+              driveBoostGb: { type: 'number' },
+              includedBoosts: { type: 'number' },
               createdAt: { type: 'string' },
             },
             required: ['userId', 'username'],
@@ -452,6 +459,7 @@ export const userRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
           isFollowingTarget: false,
           hasPendingRequest: relation.hasPendingRequest,
           pendingRequestId: relation.pendingRequestId,
+          ...resolvePremiumFields(doc),
         });
       }
 
@@ -477,6 +485,7 @@ export const userRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
         isFollowingTarget: relation.isFollowing,
         hasPendingRequest: relation.hasPendingRequest,
         pendingRequestId: relation.pendingRequestId,
+        ...resolvePremiumFields(doc),
         createdAt: doc.createdAt instanceof Date ? doc.createdAt.toISOString() : new Date(doc.createdAt).toISOString(),
       });
     }
@@ -534,6 +543,12 @@ export const userRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
                   sendReadReceipts: { type: 'boolean' },
                 },
               },
+              premiumPlan: { type: 'string', enum: ['free', 'crystel_lite', 'crystel'] },
+              premiumUntil: { type: 'string', nullable: true },
+              premiumBadgeLabel: { type: 'string', nullable: true },
+              premiumBadgeColor: { type: 'string', nullable: true },
+              driveBoostGb: { type: 'number' },
+              includedBoosts: { type: 'number' },
               createdAt: { type: 'string' },
             },
             required: ['userId', 'username'],
@@ -628,6 +643,7 @@ export const userRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
         about: doc.about ?? null,
         link: doc.link ?? null,
         messageRequestPolicy: doc.messageRequestPolicy || 'known',
+        ...resolvePremiumFields(doc),
         createdAt: doc.createdAt instanceof Date ? doc.createdAt.toISOString() : new Date(doc.createdAt).toISOString(),
       };
 
