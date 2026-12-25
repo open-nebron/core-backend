@@ -46,8 +46,8 @@ export function getS3Client(): S3Client {
       accessKeyId: env.R2_ACCESS_KEY_ID,
       secretAccessKey: env.R2_SECRET_ACCESS_KEY,
     },
-    // MinIO in local dev/test requires path style; Cloudflare R2 uses virtual-hosted style in production
-    forcePathStyle: !isProd,
+    // MinIO requires path style; Cloudflare R2 uses virtual-hosted style
+    forcePathStyle: !env.R2_ENDPOINT.includes('cloudflarestorage.com'),
   });
 
   return s3ClientInstance;

@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import type { FastifyInstance, FastifyPluginAsync } from 'fastify';
 import { authenticateRequest } from '../../auth/hook.js';
 import {
@@ -364,10 +365,39 @@ export const profileRoutes: FastifyPluginAsync = async (app: FastifyInstance) =>
       }
 
       const updated = await profileService.updateMediaKey(userId, 'avatar', objectKey);
+      const publicUrl = computePublicUrl(objectKey, updated.updatedAt);
       capture(userId, 'avatar_uploaded');
+
+      // Best-effort sync updated avatar back to Zenuxs Account
+      const zenuxsUrl = (process.env.ZENUXS_ACCOUNT_URL || 'https://api.auth.zenuxs.in').trim().replace(/\/+$/, '');
+      const hmacSecret = (process.env.ZENUXS_HMAC_SECRET || '').trim();
+      if (zenuxsUrl && hmacSecret && publicUrl && updated.email) {
+        const bodyStr = JSON.stringify({
+          email: updated.email,
+          avatarUrl: publicUrl,
+        });
+        const ts = String(Math.floor(Date.now() / 1000));
+        const bodyHash = crypto.createHash('sha256').update(bodyStr).digest('hex');
+        const sig = crypto
+          .createHmac('sha256', hmacSecret)
+          .update(`nebron\n${ts}\n${updated.email}\n${bodyHash}`)
+          .digest('hex');
+        fetch(`${zenuxsUrl}/internal/users/sync-avatar`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Zenuxs-Service': 'nebron',
+            'X-Zenuxs-Timestamp': ts,
+            'X-Zenuxs-User': updated.email,
+            'X-Zenuxs-Signature': sig,
+          },
+          body: bodyStr,
+        }).catch(() => undefined);
+      }
+
       return reply.status(200).send({
         key: objectKey,
-        url: computePublicUrl(objectKey, updated.updatedAt),
+        url: publicUrl,
       });
     }
   );

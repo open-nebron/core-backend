@@ -1,11 +1,15 @@
+import crypto from 'node:crypto';
 import type { FastifyInstance, FastifyPluginAsync, FastifyRequest } from 'fastify';
+import { PutObjectCommand } from '@aws-sdk/client-s3';
 import { z } from 'zod';
 import { env } from '../../config/env.js';
+import { getProfilesCollection } from '../../db/mongo.js';
 import { createRedisRateLimiter } from '../../plugins/rate-limit.js';
 import { InvalidInternalTokenError } from '../../utils/errors.js';
 import { defaultCommentService } from '../social/comments/service.js';
 import { defaultPostService } from '../social/posts/service.js';
-import { createBotPresignedUpload } from '../../lib/r2.js';
+import { createBotPresignedUpload, getS3Client, generateObjectKey } from '../../lib/r2.js';
+import { profileService } from '../profiles/profile.service.js';
 import { InternalService, defaultInternalService } from './internal.service.js';
 
 function assertInternalToken(request: FastifyRequest): void {
@@ -357,5 +361,95 @@ export function createInternalRoutes(service: InternalService = defaultInternalS
     );
   };
 }
+
+export const zenuxsSyncRoute: FastifyPluginAsync = async (app) => {
+  app.post('/internal/profiles/sync-zenuxs', async (request, reply) => {
+    const internalToken = (request.headers['x-internal-token'] as string | undefined) || '';
+    const hmacSig = (request.headers['x-zenuxs-signature'] as string | undefined) || '';
+    const hmacService = (request.headers['x-zenuxs-service'] as string | undefined) || '';
+    const hmacTs = (request.headers['x-zenuxs-timestamp'] as string | undefined) || '';
+    const hmacUser = (request.headers['x-zenuxs-user'] as string | undefined) || '';
+    const secret = (process.env.ZENUXS_HMAC_SECRET || '').trim();
+
+    let authorized = Boolean(internalToken && internalToken === env.INTERNAL_TOKEN);
+    if (!authorized && hmacSig && hmacService && hmacTs && secret) {
+      const rawBody = JSON.stringify(request.body ?? {});
+      const bodyHash = crypto.createHash('sha256').update(rawBody).digest('hex');
+      const expected = crypto
+        .createHmac('sha256', secret)
+        .update(`${hmacService}\n${hmacTs}\n${hmacUser}\n${bodyHash}`)
+        .digest('hex');
+      if (expected.length === hmacSig.length && crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(hmacSig))) {
+        authorized = true;
+      }
+    }
+    if (!authorized) {
+      throw new InvalidInternalTokenError();
+    }
+
+    const body = z
+      .object({
+        userId: z.string().optional(),
+        zenuxsUserId: z.string().optional(),
+        email: z.string().email().optional(),
+        name: z.string().trim().max(100).optional(),
+        avatarUrl: z.string().url().optional(),
+      })
+      .parse(request.body ?? {});
+
+    const collection = getProfilesCollection();
+    let profile = null;
+    if (body.userId) {
+      profile = await collection.findOne({ userId: body.userId });
+    }
+    if (!profile && body.email) {
+      profile = await collection.findOne({ email: body.email.trim().toLowerCase() });
+    }
+    if (!profile && body.userId && body.email) {
+      profile = await profileService.createProfileFromEvent(body.userId, body.email.trim().toLowerCase());
+    }
+    if (!profile) {
+      return reply.status(404).send({ success: false, error: 'profile_not_found' });
+    }
+
+    const patch: Record<string, unknown> = { updatedAt: new Date() };
+    if (body.name && (!profile.name || profile.name !== body.name)) {
+      patch.name = body.name;
+    }
+
+    const lastSynced = (profile as unknown as { zenuxsSyncedAvatarUrl?: string }).zenuxsSyncedAvatarUrl || '';
+    if (body.avatarUrl && (body.avatarUrl !== lastSynced || !profile.avatarKey)) {
+      try {
+        const imgRes = await fetch(body.avatarUrl);
+        if (imgRes.ok) {
+          const ctRaw = (imgRes.headers.get('content-type') || 'image/jpeg').split(';')[0].trim().toLowerCase();
+          const contentType =
+            ctRaw === 'image/png' || ctRaw === 'image/webp' || ctRaw === 'image/jpeg'
+              ? ctRaw
+              : 'image/jpeg';
+          const buf = Buffer.from(await imgRes.arrayBuffer());
+          if (buf.length > 0 && buf.length <= env.MAX_AVATAR_BYTES) {
+            const key = generateObjectKey(profile.userId, 'avatar', contentType);
+            await getS3Client().send(
+              new PutObjectCommand({
+                Bucket: env.R2_BUCKET,
+                Key: key,
+                Body: buf,
+                ContentType: contentType,
+              })
+            );
+            patch.avatarKey = key;
+            patch.zenuxsSyncedAvatarUrl = body.avatarUrl;
+          }
+        }
+      } catch {
+        // Best-effort avatar download
+      }
+    }
+
+    await collection.updateOne({ userId: profile.userId }, { $set: patch });
+    return reply.status(200).send({ success: true, userId: profile.userId });
+  });
+};
 
 export const internalRoutes = createInternalRoutes();

@@ -22,7 +22,7 @@ import { adminAnalyticsRoutes } from './modules/admin-analytics/admin-analytics.
 import { exploreRoutes } from './modules/explore/explore.routes.js';
 import { searchRoutes } from './modules/search/index.js';
 import { verificationRoutes } from './modules/verification/verification.routes.js';
-import { internalRoutes } from './modules/internal/internal.routes.js';
+import { internalRoutes, zenuxsSyncRoute } from './modules/internal/internal.routes.js';
 import { translationRoutes } from './modules/translation/translation.routes.js';
 import { stickerRoutes } from './modules/stickers/stickers.routes.js';
 import { contactsRoutes } from './modules/contacts/contacts.routes.js';
@@ -110,6 +110,7 @@ export async function buildApp(): Promise<FastifyInstance> {
   await app.register(searchRoutes);
   await app.register(verificationRoutes);
   await app.register(internalRoutes);
+  await app.register(zenuxsSyncRoute);
   await app.register(translationRoutes);
   await app.register(stickerRoutes);
   await app.register(contactsRoutes);
