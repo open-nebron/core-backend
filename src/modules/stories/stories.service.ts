@@ -7,6 +7,7 @@ import {
   type StoryDocument,
 } from '../../db/mongo.js';
 import { env } from '../../config/env.js';
+import { getCorePlatformConfig } from '../../lib/platform-config.js';
 import {
   ACCEPTED_IMAGE_TYPES,
   ACCEPTED_VIDEO_TYPES,
@@ -140,17 +141,22 @@ export class StoriesService {
     contentType: AcceptedStoryMediaType,
     contentLength: number
   ): Promise<PresignedUploadSlot> {
+    const ccfg = await getCorePlatformConfig();
+    if (!ccfg.uploads.uploadsEnabled) {
+      throw new BadRequestError('Uploads are temporarily disabled', 'uploads_disabled');
+    }
     const isVideo = contentType === 'video/mp4';
-    const maxBytes = isVideo ? env.MAX_STORY_VIDEO_BYTES : env.MAX_STORY_IMAGE_BYTES;
+    const maxMb = isVideo ? ccfg.stories.maxVideoMb : ccfg.stories.maxImageMb;
+    const maxBytes = maxMb * 1024 * 1024;
 
     if (contentLength > maxBytes) {
       throw new BadRequestError(
-        `Content length exceeds maximum allowed story ${isVideo ? 'video' : 'image'} size of ${maxBytes} bytes`,
+        `Content length exceeds maximum allowed story ${isVideo ? 'video' : 'image'} size of ${maxMb} MB`,
         'file_too_large'
       );
     }
 
-    return createPresignedUpload(userId, 'story', contentType, contentLength);
+    return createPresignedUpload(userId, 'story', contentType, contentLength, maxBytes);
   }
 
   /**
@@ -167,9 +173,14 @@ export class StoriesService {
       throw new ForbiddenError('Thumbnail key does not belong to the authenticated user', 'forbidden');
     }
 
-    const duration = input.duration ?? (mediaType === 'image' ? 5 : 15);
-    if (!Number.isInteger(duration) || duration < 1 || duration > 15) {
-      throw new BadRequestError('Duration must be between 1 and 15 seconds', 'invalid_duration');
+    const ccfg = await getCorePlatformConfig();
+    const maxDuration = ccfg.stories.maxDurationSeconds;
+    const duration = input.duration ?? (mediaType === 'image' ? Math.min(5, maxDuration) : maxDuration);
+    if (!Number.isInteger(duration) || duration < 1 || duration > maxDuration) {
+      throw new BadRequestError(
+        `Duration must be between 1 and ${maxDuration} seconds`,
+        'invalid_duration'
+      );
     }
 
     const cleanCaption = input.caption && input.caption.length > 0 ? input.caption : null;
@@ -189,9 +200,10 @@ export class StoriesService {
           'unsupported_media_type'
         );
       }
-      if (meta.contentLength > env.MAX_STORY_IMAGE_BYTES) {
+      const maxImgBytes = ccfg.stories.maxImageMb * 1024 * 1024;
+      if (meta.contentLength > maxImgBytes) {
         throw new BadRequestError(
-          `Uploaded image exceeds maximum size of ${env.MAX_STORY_IMAGE_BYTES} bytes`,
+          `Uploaded image exceeds maximum size of ${ccfg.stories.maxImageMb} MB`,
           'file_too_large'
         );
       }
@@ -202,9 +214,10 @@ export class StoriesService {
           'unsupported_media_type'
         );
       }
-      if (meta.contentLength > env.MAX_STORY_VIDEO_BYTES) {
+      const maxVidBytes = ccfg.stories.maxVideoMb * 1024 * 1024;
+      if (meta.contentLength > maxVidBytes) {
         throw new BadRequestError(
-          `Uploaded video exceeds maximum size of ${env.MAX_STORY_VIDEO_BYTES} bytes`,
+          `Uploaded video exceeds maximum size of ${ccfg.stories.maxVideoMb} MB`,
           'file_too_large'
         );
       }
@@ -212,7 +225,7 @@ export class StoriesService {
 
     const mediaUrl = computePublicUrl(objectKey) || '';
     const now = new Date();
-    const expiresAt = new Date(now.getTime() + 24 * 60 * 60 * 1000);
+    const expiresAt = new Date(now.getTime() + ccfg.stories.ttlHours * 60 * 60 * 1000);
 
     const doc: StoryDocument = {
       authorId: userId,

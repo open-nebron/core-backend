@@ -12,6 +12,7 @@ import {
 } from '../../db/mongo.js';
 import { getRedisClient } from '../../db/redis.js';
 import { env } from '../../config/env.js';
+import { getCorePlatformConfig } from '../../lib/platform-config.js';
 import {
   ACCEPTED_IMAGE_TYPES,
   computePublicUrl,
@@ -240,13 +241,18 @@ export class ReelsService {
     if (contentType !== 'video/mp4') {
       throw new BadRequestError('Only video/mp4 is accepted for reels', 'invalid_media_type');
     }
-    if (contentLength < 1 || contentLength > env.MAX_REEL_VIDEO_BYTES) {
+    const ccfg = await getCorePlatformConfig();
+    if (!ccfg.uploads.uploadsEnabled) {
+      throw new BadRequestError('Uploads are temporarily disabled', 'uploads_disabled');
+    }
+    const maxVideoBytes = ccfg.reels.maxVideoMb * 1024 * 1024;
+    if (contentLength < 1 || contentLength > maxVideoBytes) {
       throw new BadRequestError(
-        `Reel video exceeds maximum size of ${env.MAX_REEL_VIDEO_BYTES} bytes`,
+        `Reel video exceeds maximum size of ${ccfg.reels.maxVideoMb} MB`,
         'file_too_large'
       );
     }
-    return createPresignedUpload(userId, 'reel', contentType, contentLength);
+    return createPresignedUpload(userId, 'reel', contentType, contentLength, maxVideoBytes);
   }
 
   async createThumbnailUploadUrl(
@@ -257,16 +263,31 @@ export class ReelsService {
     if (!(ACCEPTED_IMAGE_TYPES as readonly string[]).includes(contentType)) {
       throw new BadRequestError('Thumbnail must be jpeg, png, or webp', 'invalid_media_type');
     }
-    if (contentLength < 1 || contentLength > env.MAX_REEL_THUMBNAIL_BYTES) {
+    const ccfg = await getCorePlatformConfig();
+    const maxThumbBytes = ccfg.reels.maxThumbnailMb * 1024 * 1024;
+    if (contentLength < 1 || contentLength > maxThumbBytes) {
       throw new BadRequestError(
-        `Thumbnail exceeds maximum size of ${env.MAX_REEL_THUMBNAIL_BYTES} bytes`,
+        `Thumbnail exceeds maximum size of ${ccfg.reels.maxThumbnailMb} MB`,
         'file_too_large'
       );
     }
-    return createPresignedUpload(userId, 'reel', contentType, contentLength);
+    return createPresignedUpload(userId, 'reel', contentType, contentLength, maxThumbBytes);
   }
 
   async confirmReel(userId: string, input: ReelConfirmInput): Promise<ReelResponse> {
+    const ccfg = await getCorePlatformConfig();
+    if (input.duration < ccfg.reels.minDurationSeconds || input.duration > ccfg.reels.maxDurationSeconds) {
+      throw new BadRequestError(
+        `Reel duration must be between ${ccfg.reels.minDurationSeconds} and ${ccfg.reels.maxDurationSeconds} seconds`,
+        'invalid_duration'
+      );
+    }
+    if (input.caption && input.caption.length > ccfg.reels.maxCaptionLength) {
+      throw new BadRequestError(
+        `Reel caption cannot exceed ${ccfg.reels.maxCaptionLength} characters`,
+        'caption_too_long'
+      );
+    }
     if (!isValidUserKey(userId, 'reel', input.videoKey)) {
       throw new BadRequestError('Invalid video objectKey prefix for user', 'invalid_object_key');
     }
@@ -282,9 +303,10 @@ export class ReelsService {
     }
 
     const actualLength = head.contentLength ?? 0;
-    if (actualLength < 1 || actualLength > env.MAX_REEL_VIDEO_BYTES) {
+    const maxVideoBytes = ccfg.reels.maxVideoMb * 1024 * 1024;
+    if (actualLength < 1 || actualLength > maxVideoBytes) {
       throw new BadRequestError(
-        `Uploaded reel video exceeds max allowed size (${env.MAX_REEL_VIDEO_BYTES} bytes)`,
+        `Uploaded reel video exceeds max allowed size (${ccfg.reels.maxVideoMb} MB)`,
         'file_too_large'
       );
     }
@@ -305,8 +327,12 @@ export class ReelsService {
         throw new BadRequestError('Thumbnail must be jpeg, png, or webp', 'invalid_media_type');
       }
       const thumbLength = thumbHead.contentLength ?? 0;
-      if (thumbLength < 1 || thumbLength > env.MAX_REEL_THUMBNAIL_BYTES) {
-        throw new BadRequestError('Thumbnail exceeds max allowed size', 'file_too_large');
+      const maxThumbBytes = ccfg.reels.maxThumbnailMb * 1024 * 1024;
+      if (thumbLength < 1 || thumbLength > maxThumbBytes) {
+        throw new BadRequestError(
+          `Thumbnail exceeds max allowed size (${ccfg.reels.maxThumbnailMb} MB)`,
+          'file_too_large'
+        );
       }
       thumbnailUrl = computePublicUrl(thumbnailKey);
       thumbnailBlurhash = await computeBlurhashForObjectKey(thumbnailKey);

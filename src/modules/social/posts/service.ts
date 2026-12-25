@@ -1,5 +1,6 @@
 import { ObjectId, type Db, type MongoClient } from 'mongodb';
 import { PostRepository, defaultPostRepository } from './repository.js';
+import { getCorePlatformConfig } from '../../../lib/platform-config.js';
 import { PostLikeRepository, defaultPostLikeRepository } from '../likes/repository.js';
 import { FollowRepository, defaultFollowRepository } from '../follows/repository.js';
 import { SaveRepository, defaultSaveRepository } from '../saves/repository.js';
@@ -152,9 +153,11 @@ export class PostService {
         throw new BadRequestError('Image does not exist in storage', 'object_not_found');
       }
 
-      if (meta.contentLength > env.MAX_POST_IMAGE_BYTES) {
+      const ccfg = await getCorePlatformConfig();
+      const maxPostImgBytes = ccfg.posts.maxImageMb * 1024 * 1024;
+      if (meta.contentLength > maxPostImgBytes) {
         throw new BadRequestError(
-          `Image exceeds maximum allowed size of ${env.MAX_POST_IMAGE_BYTES} bytes`,
+          `Image exceeds maximum allowed size of ${ccfg.posts.maxImageMb} MB`,
           'file_too_large'
         );
       }

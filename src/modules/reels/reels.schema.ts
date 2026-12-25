@@ -19,7 +19,7 @@ export const reelUploadUrlSchema = z.object({
     .number()
     .int()
     .min(1, 'File must not be empty')
-    .max(env.MAX_REEL_VIDEO_BYTES, `Reel video cannot exceed ${env.MAX_REEL_VIDEO_BYTES} bytes`),
+    .max(1024 * 1024 * 1024, 'Reel video exceeds hard upper limit of 1 GB'),
 });
 
 export const reelThumbnailUploadUrlSchema = z.object({
@@ -28,7 +28,7 @@ export const reelThumbnailUploadUrlSchema = z.object({
     .number()
     .int()
     .min(1, 'File must not be empty')
-    .max(env.MAX_REEL_THUMBNAIL_BYTES, `Thumbnail cannot exceed ${env.MAX_REEL_THUMBNAIL_BYTES} bytes`),
+    .max(50 * 1024 * 1024, 'Thumbnail exceeds hard upper limit of 50 MB'),
 });
 
 export const reelConfirmSchema = z.object({
@@ -37,16 +37,16 @@ export const reelConfirmSchema = z.object({
   caption: z
     .string()
     .transform((val) => sanitizePostBody(val))
-    .refine((val) => val.length <= 300, {
-      message: 'Caption cannot exceed 300 characters',
+    .refine((val) => val.length <= 2200, {
+      message: 'Caption exceeds hard upper limit of 2200 characters',
     })
     .nullable()
     .optional(),
   duration: z
     .number()
     .finite('Duration must be a valid number')
-    .min(5, 'Reel duration must be at least 5 seconds')
-    .max(120, 'Reel duration cannot exceed 120 seconds'),
+    .min(1, 'Reel duration must be at least 1 second')
+    .max(600, 'Reel duration cannot exceed 600 seconds'),
 });
 
 export const reelsFeedQuerySchema = z.object({

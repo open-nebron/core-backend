@@ -97,11 +97,14 @@ export async function createPresignedUpload(
   userId: string,
   kind: MediaKind,
   contentType: AcceptedStoryMediaType,
-  contentLength: number
+  contentLength: number,
+  overrideMaxBytes?: number
 ): Promise<PresignedUploadSlot> {
   const s3 = getS3Client();
   const maxBytes =
-    kind === 'avatar'
+    overrideMaxBytes && overrideMaxBytes > 0
+      ? overrideMaxBytes
+      : kind === 'avatar'
       ? env.MAX_AVATAR_BYTES
       : kind === 'banner'
       ? env.MAX_BANNER_BYTES

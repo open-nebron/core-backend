@@ -12,7 +12,7 @@ export type StoryUploadUrlInput = z.infer<typeof storyUploadUrlSchema>;
 export const storyConfirmSchema = z.object({
   objectKey: z.string().min(1),
   mediaType: z.enum(['image', 'video']),
-  duration: z.coerce.number().int().min(1).max(15).optional(),
+  duration: z.coerce.number().int().min(1).max(120).optional(),
   caption: z
     .string()
     .transform((val) => sanitizePostBody(val))

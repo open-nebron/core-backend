@@ -17,6 +17,7 @@ import {
   type AcceptedImageType,
 } from '../../../lib/r2.js';
 import { env } from '../../../config/env.js';
+import { getCorePlatformConfig } from '../../../lib/platform-config.js';
 import { BadRequestError, ForbiddenError } from '../../../utils/errors.js';
 import {
   createPostSchema,
@@ -85,9 +86,14 @@ export const postRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
       if (!ACCEPTED_IMAGE_TYPES.includes(contentType as any)) {
         throw new BadRequestError('Unsupported image content type', 'unsupported_media_type');
       }
-      if (contentLength > env.MAX_POST_IMAGE_BYTES) {
+      const ccfg = await getCorePlatformConfig();
+      if (!ccfg.uploads.uploadsEnabled) {
+        throw new BadRequestError('Uploads are temporarily disabled', 'uploads_disabled');
+      }
+      const maxPostImageBytes = ccfg.posts.maxImageMb * 1024 * 1024;
+      if (contentLength > maxPostImageBytes) {
         throw new BadRequestError(
-          `Content length exceeds maximum allowed post image size of ${env.MAX_POST_IMAGE_BYTES} bytes`,
+          `Content length exceeds maximum allowed post image size of ${ccfg.posts.maxImageMb} MB`,
           'file_too_large'
         );
       }
@@ -96,7 +102,8 @@ export const postRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
         request.user.userId,
         'post',
         contentType as AcceptedImageType,
-        contentLength
+        contentLength,
+        maxPostImageBytes
       );
       return reply.status(200).send(slot);
     }
@@ -135,9 +142,11 @@ export const postRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
         throw new BadRequestError('Object does not exist in storage', 'object_not_found');
       }
 
-      if (meta.contentLength > env.MAX_POST_IMAGE_BYTES) {
+      const ccfgConfirm = await getCorePlatformConfig();
+      const maxPostConfirmBytes = ccfgConfirm.posts.maxImageMb * 1024 * 1024;
+      if (meta.contentLength > maxPostConfirmBytes) {
         throw new BadRequestError(
-          `Uploaded object exceeds maximum allowed post image size (${env.MAX_POST_IMAGE_BYTES} bytes)`,
+          `Uploaded object exceeds maximum allowed post image size (${ccfgConfirm.posts.maxImageMb} MB)`,
           'file_too_large'
         );
       }
