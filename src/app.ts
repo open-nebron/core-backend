@@ -29,6 +29,7 @@ import { contactsRoutes } from './modules/contacts/contacts.routes.js';
 import { locationRoutes } from './modules/location/location.routes.js';
 import { liveRoutes } from './modules/live/live.routes.js';
 import { keysRoutes } from './modules/keys/keys.routes.js';
+import { plansRoutes } from './modules/plans/plans.routes.js';
 
 export async function buildApp(): Promise<FastifyInstance> {
   const isDev = env.NODE_ENV === 'development';
@@ -117,6 +118,7 @@ export async function buildApp(): Promise<FastifyInstance> {
   await app.register(locationRoutes);
   await app.register(liveRoutes);
   await app.register(keysRoutes);
+  await app.register(plansRoutes);
 
   return app;
 }

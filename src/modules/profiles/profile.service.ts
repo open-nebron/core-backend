@@ -42,6 +42,12 @@ export interface ProfileResponse {
   presenceVisibility: PresenceVisibility;
   focus_auto_reply: string | null;
   focus_auto_reply_enabled: boolean;
+  premiumPlan?: 'free' | 'crystel_lite' | 'crystel';
+  premiumUntil?: string | null;
+  premiumBadgeLabel?: string | null;
+  premiumBadgeColor?: string | null;
+  driveBoostGb?: number;
+  includedBoosts?: number;
   createdAt: string;
   updatedAt?: string;
 }
@@ -78,6 +84,37 @@ export function formatProfileResponse(doc: ProfileDocument): ProfileResponse {
     presenceVisibility: doc.presenceVisibility ?? 'everyone',
     focus_auto_reply: doc.focus_auto_reply ?? null,
     focus_auto_reply_enabled: Boolean(doc.focus_auto_reply_enabled),
+    premiumPlan:
+      doc.premiumPlan &&
+      doc.premiumPlan !== 'free' &&
+      (!doc.premiumUntil || new Date(doc.premiumUntil) > new Date())
+        ? doc.premiumPlan
+        : 'free',
+    premiumUntil: doc.premiumUntil ? new Date(doc.premiumUntil).toISOString() : null,
+    premiumBadgeLabel:
+      doc.premiumPlan &&
+      doc.premiumPlan !== 'free' &&
+      (!doc.premiumUntil || new Date(doc.premiumUntil) > new Date())
+        ? doc.premiumBadgeLabel || (doc.premiumPlan === 'crystel' ? 'CRYSTEL' : 'LITE')
+        : null,
+    premiumBadgeColor:
+      doc.premiumPlan &&
+      doc.premiumPlan !== 'free' &&
+      (!doc.premiumUntil || new Date(doc.premiumUntil) > new Date())
+        ? doc.premiumBadgeColor || (doc.premiumPlan === 'crystel' ? '#a855f7' : '#38bdf8')
+        : null,
+    driveBoostGb:
+      doc.premiumPlan &&
+      doc.premiumPlan !== 'free' &&
+      (!doc.premiumUntil || new Date(doc.premiumUntil) > new Date())
+        ? Number(doc.driveBoostGb || 0)
+        : 0,
+    includedBoosts:
+      doc.premiumPlan &&
+      doc.premiumPlan !== 'free' &&
+      (!doc.premiumUntil || new Date(doc.premiumUntil) > new Date())
+        ? Number(doc.includedBoosts || 0)
+        : 0,
     createdAt: doc.createdAt.toISOString(),
     updatedAt: doc.updatedAt ? doc.updatedAt.toISOString() : undefined,
   };

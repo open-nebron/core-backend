@@ -53,6 +53,12 @@ export interface ProfileDocument {
   focus_auto_reply?: string | null;
   focus_auto_reply_enabled?: boolean;
   phone_hash?: string | null;
+  premiumPlan?: 'free' | 'crystel_lite' | 'crystel' | null;
+  premiumUntil?: Date | null;
+  premiumBadgeLabel?: string | null;
+  premiumBadgeColor?: string | null;
+  driveBoostGb?: number | null;
+  includedBoosts?: number | null;
   createdAt: Date;
   updatedAt: Date;
 }
