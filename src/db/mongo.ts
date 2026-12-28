@@ -18,6 +18,22 @@ export const DEFAULT_PRIVACY: UserPrivacy = {
   sendReadReceipts: true,
 };
 
+export type SocialConnectionProvider = 'youtube' | 'github' | 'facebook' | 'x' | 'linkedin';
+
+export interface ConnectedSocialAccount {
+  provider: SocialConnectionProvider;
+  externalId: string;
+  username: string;
+  name: string | null;
+  avatar: string | null;
+  count: number | null;
+  countLabel: 'subscribers' | 'followers' | 'connections';
+  profileUrl: string | null;
+  verified: boolean;
+  connectedAt: string;
+  verifiedAt: string;
+}
+
 export interface ProfileDocument {
   _id?: any;
   userId: string;
@@ -59,6 +75,7 @@ export interface ProfileDocument {
   premiumBadgeColor?: string | null;
   driveBoostGb?: number | null;
   includedBoosts?: number | null;
+  connectedAccounts?: ConnectedSocialAccount[];
   createdAt: Date;
   updatedAt: Date;
 }

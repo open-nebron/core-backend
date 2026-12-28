@@ -5,6 +5,7 @@ import {
   type MessageRequestPolicy,
   type UserPrivacy,
   type PresenceVisibility,
+  type ConnectedSocialAccount,
   DEFAULT_PRIVACY,
 } from '../../db/mongo.js';
 import { getRedisClient } from '../../db/redis.js';
@@ -48,6 +49,7 @@ export interface ProfileResponse {
   premiumBadgeColor?: string | null;
   driveBoostGb?: number;
   includedBoosts?: number;
+  connectedAccounts?: ConnectedSocialAccount[];
   createdAt: string;
   updatedAt?: string;
 }
@@ -105,6 +107,7 @@ export function formatProfileResponse(doc: ProfileDocument): ProfileResponse {
     focus_auto_reply: doc.focus_auto_reply ?? null,
     focus_auto_reply_enabled: Boolean(doc.focus_auto_reply_enabled),
     ...resolvePremiumFields(doc),
+    connectedAccounts: Array.isArray(doc.connectedAccounts) ? doc.connectedAccounts : [],
     createdAt: doc.createdAt.toISOString(),
     updatedAt: doc.updatedAt ? doc.updatedAt.toISOString() : undefined,
   };
