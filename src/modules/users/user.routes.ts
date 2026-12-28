@@ -460,6 +460,7 @@ export const userRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
           hasPendingRequest: relation.hasPendingRequest,
           pendingRequestId: relation.pendingRequestId,
           ...resolvePremiumFields(doc),
+          connectedAccounts: Array.isArray(doc.connectedAccounts) ? doc.connectedAccounts : [],
         });
       }
 
@@ -486,6 +487,7 @@ export const userRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
         hasPendingRequest: relation.hasPendingRequest,
         pendingRequestId: relation.pendingRequestId,
         ...resolvePremiumFields(doc),
+        connectedAccounts: Array.isArray(doc.connectedAccounts) ? doc.connectedAccounts : [],
         createdAt: doc.createdAt instanceof Date ? doc.createdAt.toISOString() : new Date(doc.createdAt).toISOString(),
       });
     }
@@ -644,6 +646,7 @@ export const userRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
         link: doc.link ?? null,
         messageRequestPolicy: doc.messageRequestPolicy || 'known',
         ...resolvePremiumFields(doc),
+        connectedAccounts: Array.isArray(doc.connectedAccounts) ? doc.connectedAccounts : [],
         createdAt: doc.createdAt instanceof Date ? doc.createdAt.toISOString() : new Date(doc.createdAt).toISOString(),
       };
 
