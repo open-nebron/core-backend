@@ -1,13 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { activityFor, desktopGame, gameStart, setGame } from './activity.service.js';
+import { activityFor, desktopGame, gameStart } from './activity.service.js';
+
+import { canSee, defaultPrivacy, showGame, privacySchema } from './activity-privacy.js';
 
 const db = vi.hoisted(() => ({
-  profile: vi.fn(), blocked: vi.fn(), presence: vi.fn(), follows: vi.fn(), grants: vi.fn(),
-  redis: { mget: vi.fn(), get: vi.fn(), set: vi.fn(), del: vi.fn() },
+  settings: vi.fn(), profile: vi.fn(), blocked: vi.fn(), presence: vi.fn(), follows: vi.fn(), grants: vi.fn(),
+  redis: { get: vi.fn(), set: vi.fn(), del: vi.fn() },
 }));
 vi.mock('../../db/mongo.js', () => ({
   getProfilesCollection: () => ({ findOne: db.profile }),
-  getDb: () => ({ collection: () => ({ find: () => ({ toArray: db.grants }) }) }),
+  getDb: () => ({ collection: () => ({ findOne: db.settings, find: () => ({ toArray: db.grants }) }) }),
 }));
 vi.mock('../../db/redis.js', () => ({ getRedisClient: () => db.redis }));
 vi.mock('../social/block-filter.js', () => ({ isBlockedPair: db.blocked }));
@@ -15,14 +17,16 @@ vi.mock('../users/presence-privacy.js', () => ({ resolveProfilePresence: db.pres
 vi.mock('../privacy/visibility.js', () => ({ getViewerRelationToTarget: db.follows }));
 
 describe('activity', () => {
-  const status = { kind: 'manual', title: 'A game', startedAt: 50 };
+  const status = { kind: 'desktop', title: 'Factorio', startedAt: 50 };
   beforeEach(() => {
     db.profile.mockResolvedValue({ userId: 'owner' });
     db.grants.mockResolvedValue([]);
     db.blocked.mockResolvedValue(false);
     db.follows.mockResolvedValue({ isFollowing: false, isFollowedBy: false });
     db.presence.mockResolvedValue('active');
-    db.redis.mget.mockResolvedValue([JSON.stringify(status), null]);
+    db.settings.mockResolvedValue({ settings: defaultPrivacy });
+    db.follows.mockResolvedValue({ isFollowing: true, isFollowedBy: true });
+    db.redis.get.mockResolvedValue(JSON.stringify(status));
   });
   afterEach(() => { vi.clearAllMocks(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 
@@ -30,10 +34,11 @@ describe('activity', () => {
     expect(gameStart({ id: 'a', startedAt: 10 }, 'a', 99)).toBe(10);
     expect(gameStart({ id: 'a', startedAt: 10 }, 'b', 99)).toBe(99);
     db.redis.get.mockResolvedValue(JSON.stringify(status));
-    await desktopGame('owner', status.title);
+    await desktopGame('owner', 'factorio');
     expect(db.redis.set).toHaveBeenCalledWith('activity:desktop:owner', expect.stringContaining('"startedAt":50'), 'EX', 90);
-    await setGame('owner', null);
-    expect(db.redis.del).toHaveBeenCalledWith('activity:manual:owner');
+    await expect(desktopGame('owner', 'arbitrary title')).rejects.toThrow(/Unknown desktop game/);
+    await desktopGame('owner', null);
+    expect(db.redis.del).toHaveBeenCalledWith('activity:desktop:owner');
     expect(await activityFor('owner', 'viewer')).toEqual({ items: [status] });
   });
 
@@ -42,11 +47,42 @@ describe('activity', () => {
     expect((await activityFor('owner', 'viewer')).items).toEqual([]);
     db.presence.mockResolvedValueOnce('offline');
     expect((await activityFor('owner', 'viewer')).items).toEqual([]);
+    db.follows.mockResolvedValue({ isFollowing: false, isFollowedBy: false });
     for (const privacy of [{ isPrivate: true }, { privacy: { showOnlineStatus: 'nobody' } }, { presenceVisibility: 'nobody' }]) {
       db.profile.mockResolvedValue({ userId: 'owner', ...privacy });
       expect((await activityFor('owner', 'viewer')).items).toEqual([]);
       expect((await activityFor('owner', 'owner')).items).toEqual([status]);
     }
+  });
+
+  it('enforces opt-outs across devices and keeps detected titles private', async () => {
+    for (const change of [
+      { paused: true }, { showNewGames: false }, { rules: [{ title: 'factorio', show: false }] },
+      { games: { ...defaultPrivacy.games, exclude: ['viewer'] } },
+    ]) {
+      db.settings.mockResolvedValue({ settings: { ...defaultPrivacy, ...change } });
+      expect(await activityFor('owner', 'viewer')).toEqual({ items: [] });
+      expect(await activityFor('owner', 'owner')).toMatchObject({ detected: { title: 'Factorio' } });
+    }
+  });
+
+  it('matches game rules by Steam ID or title and supports allow-only mode', () => {
+    const settings = { ...defaultPrivacy, showNewGames: false, rules: [{ title: 'Game', steamId: '123', show: true }] };
+    expect(showGame(settings, 'Other')).toBe(false);
+    expect(showGame(settings, 'Game')).toBe(true);
+    expect(showGame(settings, 'Localized', '123')).toBe(true);
+    expect(privacySchema.safeParse({ ...settings, games: { audience: 'open' } }).success).toBe(false);
+  });
+
+  it('separates follower directions and makes exclusions stronger than an allow list', () => {
+    const viewer = { isFollowing: true, isFollowedBy: false };
+    const policy = { ...defaultPrivacy.music, allow: ['viewer'] };
+    expect(canSee(policy, 'viewer', viewer)).toBe(false);
+    expect(canSee({ ...policy, audience: 'followers' }, 'viewer', viewer)).toBe(true);
+    expect(canSee({ ...policy, audience: 'following' }, 'viewer', viewer)).toBe(false);
+    expect(canSee({ ...policy, audience: 'selected' }, 'viewer', viewer)).toBe(true);
+    expect(canSee({ ...policy, audience: 'selected', exclude: ['viewer'] }, 'viewer', viewer)).toBe(false);
+    expect(canSee({ ...policy, audience: 'nobody' }, 'viewer', viewer)).toBe(false);
   });
 
   it('only fetches enabled grants for the linked account and strips unrelated fields', async () => {
@@ -55,11 +91,14 @@ describe('activity', () => {
     const fetch = vi.fn(async () => Response.json({ activity: { ...track, extra: true } }));
     vi.stubGlobal('fetch', fetch);
     db.redis.get.mockResolvedValue(null);
-    db.redis.mget.mockResolvedValue([null, null]);
+
     db.grants.mockResolvedValue([{ provider: 'spotify', userId: 'owner', externalId: 'x', grantId: 'grant', enabled: true }]);
     expect((await activityFor('owner', 'viewer')).items).toEqual([]);
     expect(fetch).not.toHaveBeenCalled();
     db.profile.mockResolvedValue({ userId: 'owner', connectedAccounts: [{ provider: 'spotify', externalId: 'x' }] });
+    db.settings.mockResolvedValueOnce({ settings: { ...defaultPrivacy, music: { ...defaultPrivacy.music, audience: 'nobody' } } });
+    expect(await activityFor('owner', 'viewer')).toEqual({ items: [] });
+    expect(fetch).not.toHaveBeenCalled();
     const results = await Promise.all([activityFor('owner', 'viewer'), activityFor('owner', 'other')]);
     expect(fetch).toHaveBeenCalledTimes(1);
     expect(results[0]).toEqual({ items: [track] });

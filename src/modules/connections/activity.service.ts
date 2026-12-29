@@ -7,12 +7,13 @@ import { resolveProfilePresence } from '../users/presence-privacy.js';
 import { getViewerRelationToTarget } from '../privacy/visibility.js';
 import { isBlockedPair } from '../social/block-filter.js';
 
+import { canSee, getPrivacy, showGame, desktopGames } from './activity-privacy.js';
+
 export const activityProvider = z.enum(['spotify', 'steam']);
 type Provider = z.infer<typeof activityProvider>;
 type Grant = { _id: string; provider: Provider; userId: string; grantId: string; enabled: boolean; externalId: string };
 const grants = () => getDb().collection<Grant>('activity_grants');
 const endpoint = (process.env.ZENUXS_ACCOUNT_URL || 'https://api.auth.zenuxs.in').replace(/\/+$/, '');
-const manualKey = (userId: string) => 'activity:manual:' + userId;
 const unavailable = () => new AppError(503, 'activity_unavailable', 'This activity provider is currently unavailable.');
 
 async function accounts(params: Record<string, string>) {
@@ -69,19 +70,12 @@ export async function setSharing(userId: string, provider: Provider, enabled: bo
   await getRedisClient().del('activity:data:' + grant.grantId, 'activity:game:' + grant.grantId);
 }
 
-export async function setGame(userId: string, title: string | null) {
-  const redis = getRedisClient();
-  if (!title) return redis.del(manualKey(userId));
-  const startedAt = Date.now();
-  return redis.set(manualKey(userId), JSON.stringify({
-    kind: 'manual', title, startedAt, expiresAt: startedAt + 4 * 3600000,
-  }), 'EX', 4 * 3600);
-}
-
-export async function desktopGame(userId: string, title: string | null) {
+export async function desktopGame(userId: string, gameId: string | null) {
   const redis = getRedisClient();
   const key = 'activity:desktop:' + userId;
-  if (!title) return redis.del(key);
+  if (gameId === null) return redis.del(key);
+  const title = desktopGames.find(g => g.id === gameId)?.title;
+  if (!title) throw new BadRequestError('Unknown desktop game');
   const previous = await redis.get(key);
   const now = Date.now();
   const last = previous ? JSON.parse(previous) : null;
@@ -132,39 +126,61 @@ function sharedSample(grant: Grant) {
   return pending;
 }
 
-async function visible(profile: ProfileDocument, viewerId: string) {
+async function visibleRelation(profile: ProfileDocument, viewerId: string) {
   const { userId, privacy, presenceVisibility } = profile;
-  if (viewerId === userId) return true;
+  if (viewerId === userId) return { isFollowing: true, isFollowedBy: true };
   if (profile.isBanned || privacy?.showOnlineStatus === 'nobody' ||
       presenceVisibility === 'nobody' || await isBlockedPair(viewerId, userId)) return false;
   const relation = await getViewerRelationToTarget(viewerId, userId);
   if (profile.isPrivate && !relation.isFollowing) return false;
   if (privacy?.showOnlineStatus === 'contacts' && !(relation.isFollowing && relation.isFollowedBy)) return false;
   return (await resolveProfilePresence({ targetUserId: userId, viewerId, presenceVisibility,
-    isFollowedByViewer: relation.isFollowing, isFollowingViewer: relation.isFollowedBy })) !== 'offline';
+    isFollowedByViewer: relation.isFollowing, isFollowingViewer: relation.isFollowedBy })) !== 'offline' ? relation : false;
 }
 
 export async function activityFor(userId: string, viewerId: string) {
   const ids = ['spotify', 'steam'].map(provider => userId + ':' + provider);
-  const [rows, [manual, desktop]] = await Promise.all([
+  const [rows, desktop] = await Promise.all([
     grants().find({ _id: { $in: ids }, enabled: true }).toArray(),
-    getRedisClient().mget(manualKey(userId), 'activity:desktop:' + userId),
+    getRedisClient().get('activity:desktop:' + userId),
   ]);
-  if (!manual && !desktop && !rows.length) return { items: [] };
-  const profile = await getProfilesCollection().findOne({ userId }, {
-    projection: { userId: 1, isPrivate: 1, isBanned: 1, privacy: 1, presenceVisibility: 1, connectedAccounts: 1 },
-  });
-  if (!profile || !(await visible(profile, viewerId))) return { items: [] };
+  if (!desktop && !rows.length) return { items: [] };
+  const self = userId === viewerId;
+  const [profile, settings] = await Promise.all([
+    getProfilesCollection().findOne({ userId }, {
+      projection: { userId: 1, isPrivate: 1, isBanned: 1, privacy: 1, presenceVisibility: 1, connectedAccounts: 1 },
+    }),
+    getPrivacy(userId),
+  ]);
+  if (!profile || (!self && settings.paused)) return { items: [] };
+  const relation = await visibleRelation(profile, viewerId);
+  if (!relation) return { items: [] };
+  const games = canSee(settings.games, viewerId, relation);
+  const music = canSee(settings.music, viewerId, relation);
   const enabled = rows.filter(g => g.enabled && profile.connectedAccounts?.some(a =>
     a.provider === g.provider && a.externalId === g.externalId));
   const errors: string[] = [];
-  const items = (await Promise.all(enabled.map(async g => {
+  const candidates = enabled.filter(g => self || (g.provider === 'spotify' ? music : games));
+  const samples = await Promise.all(candidates.map(async g => {
     try { return await sharedSample(g); }
     catch { errors.push(g.provider); return null; }
-  }))).filter(Boolean);
-  const gameStatus = desktop || manual;
-  if (gameStatus && !items.some(item => (item as {kind: string}).kind === 'steam')) items.push(JSON.parse(gameStatus));
-  return { items, ...(viewerId === userId ? {
-    enabled: enabled.map(g => g.provider), errors, manual: manual ? JSON.parse(manual) : null,
-  } : {}) };
+  }));
+  const items: unknown[] = [];
+  let detected: { title: string; steamId?: string } | undefined;
+  for (const sample of samples) {
+    const item = sample as { kind: 'steam' | 'spotify'; id: string; title: string } | null;
+    if (!item) continue;
+    if (item.kind === 'steam') {
+      detected = { title: item.title, steamId: item.id };
+      if (!showGame(settings, item.title, item.id)) continue;
+    }
+    items.push(item);
+  }
+  // A hidden Steam game must not reappear through the local detector.
+  if (!detected && desktop && (self || games)) {
+    const local = JSON.parse(desktop);
+    detected = { title: local.title };
+    if (showGame(settings, local.title)) items.push(local);
+  }
+  return { items, ...(self ? { enabled: enabled.map(g => g.provider), errors, detected } : {}) };
 }

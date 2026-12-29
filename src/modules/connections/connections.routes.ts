@@ -12,8 +12,11 @@ import {
 } from './connections.service.js';
 
 import {
-  activityFor, activityProvider, desktopGame, providers, linkActivity, setGame, setSharing, startActivity, unlinkActivity,
+  activityFor, activityProvider, desktopGame, providers, linkActivity, setSharing, startActivity, unlinkActivity,
 } from './activity.service.js';
+
+import { desktopGames, getPrivacy, privacySchema, savePrivacy } from './activity-privacy.js';
+import { getProfilesCollection } from '../../db/mongo.js';
 
 const verifySchema = z.object({
   proof: z.string().min(10).max(4096),
@@ -22,9 +25,22 @@ const verifySchema = z.object({
 export const connectionsRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
   const auth = { preHandler: [authenticateRequest] };
   app.get('/me/activity/providers', auth, async () => providers());
+  app.get('/me/activity/privacy', auth, async (request, reply) => {
+    reply.header('Cache-Control', 'private, no-store');
+    const settings = await getPrivacy(request.user.userId);
+    const ids = [settings.games, settings.music].flatMap(p => [...p.allow, ...p.exclude]);
+    const people = ids.length ? await getProfilesCollection().find({ userId: { $in: ids } },
+      { projection: { _id: 0, userId: 1, username: 1 } }).toArray() : [];
+    return { settings, people, desktopGames };
+  });
+  app.put('/me/activity/privacy', auth, async request => {
+    const settings = privacySchema.parse(request.body);
+    await savePrivacy(request.user.userId, settings);
+    return { ok: true };
+  });
   app.put('/me/activity/desktop', auth, async request => {
-    const { title } = z.object({ title: z.string().trim().min(1).max(80).nullable() }).parse(request.body);
-    await desktopGame(request.user.userId, title);
+    const { gameId } = z.object({ gameId: z.string().max(80).nullable() }).strict().parse(request.body);
+    await desktopGame(request.user.userId, gameId);
     return { ok: true };
   });
   app.post('/me/activity/connect', auth, async request => {
@@ -34,11 +50,6 @@ export const connectionsRoutes: FastifyPluginAsync = async (app: FastifyInstance
   app.patch('/me/activity', auth, async request => {
     const { provider, enabled } = z.object({ provider: activityProvider, enabled: z.boolean() }).parse(request.body);
     await setSharing(request.user.userId, provider, enabled);
-    return { ok: true };
-  });
-  app.put('/me/activity/game', auth, async request => {
-    const { title } = z.object({ title: z.string().trim().min(1).max(80).nullable() }).parse(request.body);
-    await setGame(request.user.userId, title);
     return { ok: true };
   });
   app.get('/users/:userId/activity', auth, async (request, reply) => {
