@@ -89,3 +89,16 @@ describe('verifyZenuxsSocialProof (RS256 signature verification)', () => {
     ).rejects.toThrow(/mock/i);
   });
 });
+
+it('only accepts activity grants on the Nebron account that initiated the link', async () => {
+  const { publicKey, privateKey } = await generateKeyPair('RS256');
+  const proof = await new SignJWT({
+    typ: 'zenuxs_social_proof', provider: 'spotify', verified: true, username: 'Singer', externalId: 'spotify-id',
+  }).setProtectedHeader({ alg: 'RS256' }).setIssuer('https://api.auth.zenuxs.in')
+    .setAudience('nebron-connections').setJti('one-use').setSubject('owner')
+    .setIssuedAt().setExpirationTime('5m').sign(privateKey);
+  await expect(verifyZenuxsSocialProof(proof, { jwksOverride: publicKey, userId: 'other' })).rejects.toThrow(/own account/);
+  const verified = await verifyZenuxsSocialProof(proof, { jwksOverride: publicKey, userId: 'owner' });
+  expect(verified.account.provider).toBe('spotify');
+  expect(verified.account).not.toHaveProperty('jti');
+});

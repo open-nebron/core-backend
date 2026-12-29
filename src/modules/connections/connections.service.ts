@@ -9,6 +9,8 @@ import { env } from '../../config/env.js';
 import { BadRequestError, UnauthorizedError } from '../../utils/errors.js';
 
 export const ALLOWED_PROVIDERS: SocialConnectionProvider[] = [
+  'spotify',
+  'steam',
   'youtube',
   'github',
   'facebook',
@@ -60,6 +62,7 @@ export async function verifyZenuxsSocialProof(
     jwksOverride?: Parameters<typeof jwtVerify>[1];
     issuer?: string;
     allowMock?: boolean;
+    userId?: string;
   }
 ): Promise<{ account: ConnectedSocialAccount; jti?: string }> {
   if (!proof || typeof proof !== 'string' || proof.length > 4096) {
@@ -91,6 +94,11 @@ export async function verifyZenuxsSocialProof(
   const provider = normalizeProvider(payload.provider);
   if (!provider) {
     throw new BadRequestError('Unsupported social provider', 'unsupported_provider');
+  }
+
+  if ((provider === 'spotify' || provider === 'steam') &&
+      (!options?.userId || payload.sub !== options.userId || typeof payload.jti !== 'string' || !payload.jti)) {
+    throw new BadRequestError('Start this connection from your own account', 'activity_account_mismatch');
   }
 
   const username = String(payload.username || '').trim().slice(0, 100);

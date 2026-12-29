@@ -18,7 +18,7 @@ export const DEFAULT_PRIVACY: UserPrivacy = {
   sendReadReceipts: true,
 };
 
-export type SocialConnectionProvider = 'youtube' | 'github' | 'facebook' | 'x' | 'linkedin';
+export type SocialConnectionProvider = 'youtube' | 'github' | 'facebook' | 'x' | 'linkedin' | 'spotify' | 'steam';
 
 export interface ConnectedSocialAccount {
   provider: SocialConnectionProvider;
