@@ -920,4 +920,65 @@ export const userRoutes: FastifyPluginAsync = async (app: FastifyInstance) => {
         .send(pngBuffer);
     }
   );
+
+  // POST /users/me/attribution — write-once signup source / space attribution
+  app.post(
+    '/users/me/attribution',
+    {
+      preHandler: [authenticateRequest],
+      schema: {
+        description: 'Record write-once signup platform, invite code, and space attribution',
+        tags: ['Users'],
+        body: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            platform: { type: 'string', maxLength: 64 },
+            referrer: { type: 'string', maxLength: 160 },
+            inviteCode: { type: 'string', maxLength: 64 },
+            spaceId: { type: 'string', maxLength: 64 },
+            spaceName: { type: 'string', maxLength: 120 },
+          },
+        },
+      },
+    },
+    async (request, reply) => {
+      const userId = request.user!.userId;
+      const body = (request.body || {}) as {
+        platform?: string;
+        referrer?: string;
+        inviteCode?: string;
+        spaceId?: string;
+        spaceName?: string;
+      };
+      const col = getProfilesCollection();
+      const existing = (await col.findOne({ userId })) as Record<string, unknown> | null;
+      if (!existing) {
+        return reply.status(200).send({ ok: false, updated: false });
+      }
+      const patch: Record<string, unknown> = {};
+      if (body.platform?.trim() && (!existing.signupPlatform || existing.signupPlatform === 'web')) {
+        patch.signupPlatform = body.platform.trim().slice(0, 64);
+      }
+      if (body.referrer?.trim() && !existing.signupReferrer) {
+        patch.signupReferrer = body.referrer.trim().slice(0, 160);
+      }
+      if (body.inviteCode?.trim() && !existing.signupInviteCode) {
+        patch.signupInviteCode = body.inviteCode.trim().slice(0, 64);
+      }
+      if (body.spaceId?.trim() && !existing.signupSpaceId) {
+        patch.signupSpaceId = body.spaceId.trim().slice(0, 64);
+      }
+      if (body.spaceName?.trim() && !existing.signupSpaceName) {
+        patch.signupSpaceName = body.spaceName.trim().slice(0, 120);
+      }
+      if (Object.keys(patch).length > 0) {
+        if (!existing.signupAttributedAt) patch.signupAttributedAt = new Date();
+        patch.updatedAt = new Date();
+        await col.updateOne({ userId }, { $set: patch });
+        return reply.status(200).send({ ok: true, updated: true });
+      }
+      return reply.status(200).send({ ok: true, updated: false });
+    }
+  );
 };

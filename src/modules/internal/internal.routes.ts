@@ -394,6 +394,15 @@ export const zenuxsSyncRoute: FastifyPluginAsync = async (app) => {
         email: z.string().email().optional(),
         name: z.string().trim().max(100).optional(),
         avatarUrl: z.string().url().optional(),
+        attribution: z
+          .object({
+            platform: z.string().trim().max(64).optional(),
+            referrer: z.string().trim().max(160).optional(),
+            inviteCode: z.string().trim().max(64).optional(),
+            spaceId: z.string().trim().max(64).optional(),
+            spaceName: z.string().trim().max(120).optional(),
+          })
+          .optional(),
       })
       .parse(request.body ?? {});
 
@@ -415,6 +424,29 @@ export const zenuxsSyncRoute: FastifyPluginAsync = async (app) => {
     const patch: Record<string, unknown> = { updatedAt: new Date() };
     if (body.name && (!profile.name || profile.name !== body.name)) {
       patch.name = body.name;
+    }
+
+    // Write-once signup attribution (platform / referrer / invite / space)
+    const pAny = profile as unknown as Record<string, unknown>;
+    if (body.attribution) {
+      if (body.attribution.platform && !pAny.signupPlatform) {
+        patch.signupPlatform = body.attribution.platform;
+      }
+      if (body.attribution.referrer && !pAny.signupReferrer) {
+        patch.signupReferrer = body.attribution.referrer;
+      }
+      if (body.attribution.inviteCode && !pAny.signupInviteCode) {
+        patch.signupInviteCode = body.attribution.inviteCode;
+      }
+      if (body.attribution.spaceId && !pAny.signupSpaceId) {
+        patch.signupSpaceId = body.attribution.spaceId;
+      }
+      if (body.attribution.spaceName && !pAny.signupSpaceName) {
+        patch.signupSpaceName = body.attribution.spaceName;
+      }
+      if (!pAny.signupAttributedAt && (body.attribution.platform || body.attribution.inviteCode || body.attribution.spaceId)) {
+        patch.signupAttributedAt = new Date();
+      }
     }
 
     const lastSynced = (profile as unknown as { zenuxsSyncedAvatarUrl?: string }).zenuxsSyncedAvatarUrl || '';
