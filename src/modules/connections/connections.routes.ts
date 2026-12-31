@@ -12,7 +12,7 @@ import {
 } from './connections.service.js';
 
 import {
-  updateMusic, activityFor, activityProvider, desktopGame, providers, linkActivity, setSharing, startActivity, unlinkActivity,
+  followingMusic, updateMusic, activityFor, activityProvider, desktopGame, providers, linkActivity, setSharing, startActivity, unlinkActivity,
 } from './activity.service.js';
 
 import { desktopGames, getPrivacy, privacySchema, savePrivacy } from './activity-privacy.js';
@@ -39,6 +39,10 @@ export const connectionsRoutes: FastifyPluginAsync = async (app: FastifyInstance
     const settings = privacySchema.parse(request.body);
     await savePrivacy(request.user.userId, settings);
     return { ok: true };
+  });
+  app.get('/me/activity/following-music', auth, async (request,reply) => {
+    reply.header('Cache-Control','private, no-store');
+    return followingMusic(request.user.userId);
   });
   app.post('/music/publish', async (request,reply) => {
     const key = process.env.ZENUXS_MUSIC_SERVICE_KEY;

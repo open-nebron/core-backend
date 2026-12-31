@@ -1,13 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { activityFor, updateMusic, desktopGame, gameStart } from './activity.service.js';
+import { followingMusic, activityFor, updateMusic, desktopGame, gameStart } from './activity.service.js';
 
 import { canSee, defaultPrivacy, showGame, privacySchema } from './activity-privacy.js';
 
 const db = vi.hoisted(() => ({
-  settings: vi.fn(), profile: vi.fn(), blocked: vi.fn(), presence: vi.fn(), follows: vi.fn(), grants: vi.fn(),
-  redis: { multi: vi.fn(), eval: vi.fn(), exec: vi.fn(), get: vi.fn(), set: vi.fn(), del: vi.fn() },
+  edges: vi.fn(), settings: vi.fn(), profile: vi.fn(), blocked: vi.fn(), presence: vi.fn(), follows: vi.fn(), grants: vi.fn(),
+  redis: { mget:vi.fn(), multi: vi.fn(), eval: vi.fn(), exec: vi.fn(), get: vi.fn(), set: vi.fn(), del: vi.fn() },
 }));
 vi.mock('../../db/mongo.js', () => ({
+  getFollowsCollection:()=>({find:db.edges}),
   getProfilesCollection: () => ({ findOne: db.profile }),
   getDb: () => ({ collection: () => ({ findOne: db.settings, find: () => ({ toArray: db.grants }) }) }),
 }));
@@ -29,6 +30,23 @@ describe('activity', () => {
     db.redis.get.mockImplementation(async key => key.startsWith('activity:desktop:') ? JSON.stringify(status) : null);
   });
   afterEach(() => { vi.clearAllMocks(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
+
+  it('limits home music to active, visible follows and honors opt-outs',async()=>{
+    const track={kind:'zenuxs',id:'sample',artist:'Artist',title:'Test',progressMs:1000,durationMs:90000,sampledAt:Date.now()};
+    db.edges.mockReturnValue([{followingId:'owner'},{followingId:'idle'}]);
+    db.profile.mockResolvedValue({userId:'owner',username:'test'});
+    db.redis.mget.mockResolvedValue([JSON.stringify(track),null]);
+    expect(await followingMusic('viewer')).toEqual({listeners:[{username:'test',track}]});
+    expect(db.edges).toHaveBeenCalledWith({followerId:'viewer'},expect.anything());
+    db.blocked.mockResolvedValueOnce(true);
+    expect(await followingMusic('viewer')).toEqual({listeners:[]});
+    db.settings.mockResolvedValueOnce({settings:{...defaultPrivacy,paused:true}});
+    expect(await followingMusic('viewer')).toEqual({listeners:[]});
+    db.follows.mockResolvedValueOnce({isFollowing:true,isFollowedBy:false});
+    expect(await followingMusic('viewer')).toEqual({listeners:[]});
+    db.redis.mget.mockResolvedValue([JSON.stringify({...track,sampledAt:Date.now()-80000}),null]);
+    expect(await followingMusic('viewer')).toEqual({listeners:[]});
+  });
 
   it('expires Zenuxs tracks and applies music privacy independently of game visibility', async () => {
     const sample = { id:'demo-1', title:'Example', artist:'Test', progressMs:5000, durationMs:90000 };

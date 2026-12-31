@@ -1,6 +1,6 @@
 import { createHash, createHmac } from 'node:crypto';
 import { z } from 'zod';
-import { getDb, getProfilesCollection, type ProfileDocument } from '../../db/mongo.js';
+import { getFollowsCollection, getDb, getProfilesCollection, type ProfileDocument } from '../../db/mongo.js';
 import { getRedisClient } from '../../db/redis.js';
 import { AppError, BadRequestError } from '../../utils/errors.js';
 import { resolveProfilePresence } from '../users/presence-privacy.js';
@@ -208,4 +208,49 @@ export async function updateMusic(userId: string, input: unknown, source: string
   }
   await redis.multi().set(owner,source,'EX',75)
     .set(key,JSON.stringify({...sample,kind:'zenuxs',sampledAt:Date.now()}),'EX',75).exec();
+}
+
+const musicSample = zenuxsTrack.extend({kind:z.literal('zenuxs'),sampledAt:z.number()});
+
+// Batched Redis reads avoid starting external provider requests for every follow.
+export async function followingMusic(viewerId: string) {
+  const cursor = getFollowsCollection().find({followerId:viewerId}, {projection:{followingId:1}});
+  const listeners: {username:string;track:z.infer<typeof musicSample>}[] = [];
+  async function batch(ids:string[]) {
+    const samples = await getRedisClient().mget(...ids.map(id=>'activity:zenuxs:'+id));
+    const active = samples.flatMap((raw,i)=>{
+      if (!raw) return [];
+      const parsed = musicSample.safeParse(JSON.parse(raw));
+      if (!parsed.success) return [];
+      const track = parsed.data;
+      const age = Date.now()-track.sampledAt;
+      return age >= 75000 || track.progressMs+age >= track.durationMs ? [] : [{userId:ids[i],track}];
+    });
+    for (let i=0;i<active.length && listeners.length<12;i+=6) {
+      const rows = await Promise.all(active.slice(i,i+6).map(async ({userId,track})=>{
+        const [profile,settings] = await Promise.all([
+          getProfilesCollection().findOne({userId},{projection:{
+            username:1,userId:1,isPrivate:1,isBanned:1,privacy:1,presenceVisibility:1,
+          }}),getPrivacy(userId),
+        ]);
+        if (!profile?.username || settings.paused) return;
+        const relation = await visibleRelation(profile,viewerId);
+        if (relation && relation.isFollowing && canSee(settings.music,viewerId,relation)) {
+          return {username:profile.username,track};
+        }
+        return undefined;
+      }));
+      for (const row of rows) if (row) listeners.push(row);
+    }
+  }
+  let ids:string[]=[];
+  for await (const follow of cursor) {
+    ids.push(follow.followingId);
+    if (ids.length<256) continue;
+    await batch(ids);
+    ids=[];
+    if (listeners.length>=12) break;
+  }
+  if (ids.length) await batch(ids);
+  return {listeners:listeners.slice(0,12)};
 }
