@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { activityFor, desktopGame, gameStart } from './activity.service.js';
+import { activityFor, updateMusic, desktopGame, gameStart } from './activity.service.js';
 
 import { canSee, defaultPrivacy, showGame, privacySchema } from './activity-privacy.js';
 
@@ -26,14 +26,26 @@ describe('activity', () => {
     db.presence.mockResolvedValue('active');
     db.settings.mockResolvedValue({ settings: defaultPrivacy });
     db.follows.mockResolvedValue({ isFollowing: true, isFollowedBy: true });
-    db.redis.get.mockResolvedValue(JSON.stringify(status));
+    db.redis.get.mockImplementation(async key => key.startsWith('activity:desktop:') ? JSON.stringify(status) : null);
   });
   afterEach(() => { vi.clearAllMocks(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
+
+  it('expires Zenuxs tracks and applies music privacy independently of game visibility', async () => {
+    const sample = { id:'demo-1', title:'Example', artist:'Test', progressMs:5000, durationMs:90000 };
+    await updateMusic('owner', sample);
+    expect(db.redis.set).toHaveBeenCalledWith('activity:zenuxs:owner', expect.any(String), 'EX', 35);
+    db.redis.get.mockImplementation(async key => key.startsWith('activity:zenuxs:') ? db.redis.set.mock.calls[0][1] : null);
+    expect(await activityFor('owner','viewer')).toMatchObject({items:[{kind:'zenuxs',...sample}]});
+    db.settings.mockResolvedValue({ settings: { ...defaultPrivacy, music: {...defaultPrivacy.music, exclude:['viewer']} } });
+    expect(await activityFor('owner','viewer')).toEqual({items:[]});
+    await updateMusic('owner',null);
+    expect(db.redis.del).toHaveBeenCalledWith('activity:zenuxs:owner');
+  });
 
   it('shows a single game and preserves its start across heartbeats', async () => {
     expect(gameStart({ id: 'a', startedAt: 10 }, 'a', 99)).toBe(10);
     expect(gameStart({ id: 'a', startedAt: 10 }, 'b', 99)).toBe(99);
-    db.redis.get.mockResolvedValue(JSON.stringify(status));
+    db.redis.get.mockImplementation(async key => key.startsWith('activity:desktop:') ? JSON.stringify(status) : null);
     await desktopGame('owner', 'factorio');
     expect(db.redis.set).toHaveBeenCalledWith('activity:desktop:owner', expect.stringContaining('"startedAt":50'), 'EX', 90);
     await expect(desktopGame('owner', 'arbitrary title')).rejects.toThrow(/Unknown desktop game/);

@@ -12,7 +12,7 @@ import {
 } from './connections.service.js';
 
 import {
-  activityFor, activityProvider, desktopGame, providers, linkActivity, setSharing, startActivity, unlinkActivity,
+  updateMusic, activityFor, activityProvider, desktopGame, providers, linkActivity, setSharing, startActivity, unlinkActivity,
 } from './activity.service.js';
 
 import { desktopGames, getPrivacy, privacySchema, savePrivacy } from './activity-privacy.js';
@@ -36,6 +36,11 @@ export const connectionsRoutes: FastifyPluginAsync = async (app: FastifyInstance
   app.put('/me/activity/privacy', auth, async request => {
     const settings = privacySchema.parse(request.body);
     await savePrivacy(request.user.userId, settings);
+    return { ok: true };
+  });
+  app.put('/me/activity/zenuxs', auth, async request => {
+    const { sample } = z.object({ sample: z.unknown() }).strict().parse(request.body);
+    await updateMusic(request.user.userId, sample);
     return { ok: true };
   });
   app.put('/me/activity/desktop', auth, async request => {

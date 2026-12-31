@@ -140,11 +140,12 @@ async function visibleRelation(profile: ProfileDocument, viewerId: string) {
 
 export async function activityFor(userId: string, viewerId: string) {
   const ids = ['spotify', 'steam'].map(provider => userId + ':' + provider);
-  const [rows, desktop] = await Promise.all([
+  const [rows, desktop, zenuxs] = await Promise.all([
     grants().find({ _id: { $in: ids }, enabled: true }).toArray(),
     getRedisClient().get('activity:desktop:' + userId),
+    getRedisClient().get('activity:zenuxs:' + userId),
   ]);
-  if (!desktop && !rows.length) return { items: [] };
+  if (!zenuxs && !desktop && !rows.length) return { items: [] };
   const self = userId === viewerId;
   const [profile, settings] = await Promise.all([
     getProfilesCollection().findOne({ userId }, {
@@ -166,6 +167,7 @@ export async function activityFor(userId: string, viewerId: string) {
     catch { errors.push(g.provider); return null; }
   }));
   const items: unknown[] = [];
+  if (zenuxs && (self || music)) items.push(JSON.parse(zenuxs));
   let detected: { title: string; steamId?: string } | undefined;
   for (const sample of samples) {
     const item = sample as { kind: 'steam' | 'spotify'; id: string; title: string } | null;
@@ -183,4 +185,20 @@ export async function activityFor(userId: string, viewerId: string) {
     if (showGame(settings, local.title)) items.push(local);
   }
   return { items, ...(self ? { enabled: enabled.map(g => g.provider), errors, detected } : {}) };
+}
+
+
+const zenuxsTrack = z.object({
+  id: z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/),
+  title: z.string().min(1).max(256),
+  artist: z.string().max(160),
+  durationMs: z.number().int().positive().max(86400000),
+  progressMs: z.number().int().min(0).max(86400000),
+}).strict();
+
+export async function updateMusic(userId: string, input: unknown) {
+  const sample = zenuxsTrack.nullable().parse(input);
+  const key = 'activity:zenuxs:' + userId;
+  if (!sample) return getRedisClient().del(key);
+  return getRedisClient().set(key, JSON.stringify({ ...sample, kind: 'zenuxs', sampledAt: Date.now() }), 'EX', 35);
 }
