@@ -196,9 +196,16 @@ const zenuxsTrack = z.object({
   progressMs: z.number().int().min(0).max(86400000),
 }).strict();
 
-export async function updateMusic(userId: string, input: unknown) {
+export async function updateMusic(userId: string, input: unknown, source: string) {
   const sample = zenuxsTrack.nullable().parse(input);
   const key = 'activity:zenuxs:' + userId;
-  if (!sample) return getRedisClient().del(key);
-  return getRedisClient().set(key, JSON.stringify({ ...sample, kind: 'zenuxs', sampledAt: Date.now() }), 'EX', 35);
+  const redis = getRedisClient();
+  const owner = 'music:source:' + userId;
+  if (!sample) {
+    // A paused or closing tab must never stop another device's track.
+    await redis.eval("if redis.call('get',KEYS[1]) == ARGV[1] then return redis.call('del',KEYS[1],KEYS[2]) end return 0",2,owner,key,source);
+    return;
+  }
+  await redis.multi().set(owner,source,'EX',75)
+    .set(key,JSON.stringify({...sample,kind:'zenuxs',sampledAt:Date.now()}),'EX',75).exec();
 }

@@ -5,7 +5,7 @@ import { canSee, defaultPrivacy, showGame, privacySchema } from './activity-priv
 
 const db = vi.hoisted(() => ({
   settings: vi.fn(), profile: vi.fn(), blocked: vi.fn(), presence: vi.fn(), follows: vi.fn(), grants: vi.fn(),
-  redis: { get: vi.fn(), set: vi.fn(), del: vi.fn() },
+  redis: { multi: vi.fn(), eval: vi.fn(), exec: vi.fn(), get: vi.fn(), set: vi.fn(), del: vi.fn() },
 }));
 vi.mock('../../db/mongo.js', () => ({
   getProfilesCollection: () => ({ findOne: db.profile }),
@@ -32,14 +32,17 @@ describe('activity', () => {
 
   it('expires Zenuxs tracks and applies music privacy independently of game visibility', async () => {
     const sample = { id:'demo-1', title:'Example', artist:'Test', progressMs:5000, durationMs:90000 };
-    await updateMusic('owner', sample);
-    expect(db.redis.set).toHaveBeenCalledWith('activity:zenuxs:owner', expect.any(String), 'EX', 35);
-    db.redis.get.mockImplementation(async key => key.startsWith('activity:zenuxs:') ? db.redis.set.mock.calls[0][1] : null);
+    db.redis.multi.mockReturnValue(db.redis);
+    db.redis.set.mockReturnValue(db.redis);
+    await updateMusic('owner', sample, 'player');
+    expect(db.redis.set).toHaveBeenCalledWith('activity:zenuxs:owner', expect.any(String), 'EX', 75);
+    expect(db.redis.exec).toHaveBeenCalledOnce();
+    db.redis.get.mockImplementation(async key => key.startsWith('activity:zenuxs:') ? db.redis.set.mock.calls[1][1] : null);
     expect(await activityFor('owner','viewer')).toMatchObject({items:[{kind:'zenuxs',...sample}]});
     db.settings.mockResolvedValue({ settings: { ...defaultPrivacy, music: {...defaultPrivacy.music, exclude:['viewer']} } });
     expect(await activityFor('owner','viewer')).toEqual({items:[]});
-    await updateMusic('owner',null);
-    expect(db.redis.del).toHaveBeenCalledWith('activity:zenuxs:owner');
+    await updateMusic('owner',null,'player');
+    expect(db.redis.eval).toHaveBeenCalledWith(expect.any(String),2,'music:source:owner','activity:zenuxs:owner','player');
   });
 
   it('shows a single game and preserves its start across heartbeats', async () => {

@@ -16,7 +16,9 @@ import {
 } from './activity.service.js';
 
 import { desktopGames, getPrivacy, privacySchema, savePrivacy } from './activity-privacy.js';
-import { getProfilesCollection } from '../../db/mongo.js';
+import { timingSafeEqual } from 'node:crypto';
+import { getRedisClient } from '../../db/redis.js';
+import { getMongoClient, getProfilesCollection } from '../../db/mongo.js';
 
 const verifySchema = z.object({
   proof: z.string().min(10).max(4096),
@@ -38,10 +40,25 @@ export const connectionsRoutes: FastifyPluginAsync = async (app: FastifyInstance
     await savePrivacy(request.user.userId, settings);
     return { ok: true };
   });
-  app.put('/me/activity/zenuxs', auth, async request => {
-    const { sample } = z.object({ sample: z.unknown() }).strict().parse(request.body);
-    await updateMusic(request.user.userId, sample);
-    return { ok: true };
+  app.post('/music/publish', async (request,reply) => {
+    const key = process.env.ZENUXS_MUSIC_SERVICE_KEY;
+    const header = Buffer.from(request.headers.authorization || '');
+    const expected = Buffer.from('Bearer ' + key);
+    if (!key || header.length !== expected.length || !timingSafeEqual(header,expected)) {
+      return reply.code(401).send({error:'Unauthorized'});
+    }
+    const {subject,source,sample,disable} = z.object({
+      subject:z.string().regex(/^[a-f0-9]{24}$/i), source:z.string().regex(/^[a-f0-9-]{16,64}$/i),
+      sample:z.unknown(), disable:z.boolean().optional(),
+    }).strict().parse(request.body);
+    // Only project the Nebron id. OAuth subject is the unique account key.
+    const user = await getMongoClient().db('nebron_auth').collection('users')
+      .findOne({zenuxsUserId:subject,status:'active'},{projection:{_id:1}});
+    if (!user) return reply.code(404).send({error:'Not linked'});
+    const id = user._id.toString();
+    if (disable) await getRedisClient().del('activity:zenuxs:'+id,'music:source:'+id);
+    else await updateMusic(id,sample,source);
+    return {ok:true};
   });
   app.put('/me/activity/desktop', auth, async request => {
     const { gameId } = z.object({ gameId: z.string().max(80).nullable() }).strict().parse(request.body);
